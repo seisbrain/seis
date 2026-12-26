@@ -99,7 +99,7 @@ def _settings(d, r, s, v) -> dict:
         raise ValueError("-S: the resolution file (ires=1) is not supported")
     settings = {
         "search_radius": r[0],
-        "max_depth": r[1],
+        "depth_max": r[1],
         "horizontal_spacing": r[2],
         "depth_spacing": r[3],
         "tint": r[4],

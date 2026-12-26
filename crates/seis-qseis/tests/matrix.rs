@@ -77,7 +77,7 @@ struct Run {
     t0: f64,
 }
 
-/// The sample interval (s) and `max_frequency` (Hz) at distance `r` (m).
+/// The sample interval (s) and `frequency_max` (Hz) at distance `r` (m).
 fn band(r: f64) -> (f64, f64) {
     if r <= 30e3 { (0.25, 0.5) } else { (0.5, 0.25) }
 }
@@ -88,7 +88,7 @@ fn samples(window: f64, r: f64) -> usize {
 
 fn hspec96(l: &Layers, zr: f64, r: f64, window: f64, alp: f64) -> Run {
     let n = samples(window, r);
-    let (dt, max_frequency) = band(r);
+    let (dt, frequency_max) = band(r);
     let inf = vec![f64::INFINITY; l.top.len()];
     let model = hs::Model {
         top: l.top.clone(),
@@ -111,7 +111,7 @@ fn hspec96(l: &Layers, zr: f64, r: f64, window: f64, alp: f64) -> Run {
         &hs::Params {
             alp,
             lead: Some(LEAD),
-            max_frequency: Some(max_frequency),
+            frequency_max: Some(frequency_max),
             ..hs::Params::default()
         },
     )
@@ -138,7 +138,7 @@ fn hspec96(l: &Layers, zr: f64, r: f64, window: f64, alp: f64) -> Run {
 
 fn qseis(l: &Layers, zr: f64, r: f64, window: f64, t0: f64, suppression: f64) -> Run {
     let n = samples(window, r);
-    let (dt, max_frequency) = band(r);
+    let (dt, frequency_max) = band(r);
     let inf = vec![f64::INFINITY; l.top.len()];
     let model = Model::from_layers(&l.top, &l.vp, &l.vs, &l.density, &inf, &inf).unwrap();
     let all: Vec<usize> = (0..COMPONENTS.len()).collect();
@@ -153,7 +153,7 @@ fn qseis(l: &Layers, zr: f64, r: f64, window: f64, t0: f64, suppression: f64) ->
         starts.view(),
         &Params {
             supp_factor: suppression,
-            max_frequency: Some(max_frequency),
+            frequency_max: Some(frequency_max),
             ..Params::default()
         },
     )

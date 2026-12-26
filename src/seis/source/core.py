@@ -32,7 +32,7 @@ from seis.core._checks import (
     require_columns,
 )
 from seis.core._mechanism import tensor_from_planes
-from seis.core._params import Defaults, check_settings, compiled_names, takes_settings
+from seis.core._params import Defaults, check_settings, takes_settings
 from seis.core.earth import ModelLike, model_for
 from seis.source import _catalog as C
 from seis.warnings import (
@@ -577,7 +577,6 @@ def _spectra_rows(tables, lanes, phase, window_length, pre, noise_pre):
 
 
 @cite("satriano2024sourcespec")
-@compiled_names(freqmin="frequency_min", freqmax="frequency_max")
 @takes_settings(_SPECTRA)
 def spectra(
     catalog,
@@ -657,9 +656,8 @@ def spectra(
     pre = not_negative("pre", pre)
     noise_pre = given.pop("noise_pre_time", SETTINGS["noise_pre_time"])
     noise_pre = not_negative("noise_pre_time", noise_pre)
-    params = dict(
-        freqmin=frequency_min, freqmax=frequency_max, quantity=quantity, **given
-    )
+    band = {"frequency_min": frequency_min, "frequency_max": frequency_max}
+    params = {**band, "quantity": quantity, **given}
     _src.check_spectra_params(**params)
     tables = T.given_tables(catalog)
     lanes = _lanes.lanes(waveforms)
@@ -805,7 +803,6 @@ def _fit_rows(spectra: Patch) -> pd.DataFrame:
 
 
 @cite(*_CITE_FIT)
-@compiled_names(t_star=("t_star_min", "t_star_max"), fc=("fc_min", "fc_max"))
 @takes_settings(_FIT)
 def fit_spectra(
     catalog,

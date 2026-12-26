@@ -130,6 +130,8 @@ class TestAssociate:
             ({"min_picks": 33}, 0),
             ({"min_p_picks": 17}, 0),
             ({"min_s_picks": 17}, 0),
+            ({"min_p_and_s_picks": 16}, 6),
+            ({"min_p_and_s_picks": 17}, 0),
             ({"settings": {"SAnum": 0}}, 6),
             ({"settings": {"tint": 1e5}}, 1),
         ):
@@ -307,7 +309,7 @@ class TestVelocityModels:
             **WIDE,
             SAnum=None,
             horizontal_spacing=4000.0,
-            max_depth=40e3,
+            depth_max=40e3,
         )
         assert len(out["time"]) == 6
         for name, atol in (("latitude", 1e-9), ("longitude", 1e-9), ("depth", 1e-3)):
@@ -595,7 +597,7 @@ class TestTables:
         )
         for number in (0, 1, 2):
             out = associate(
-                st, pk, gap, search_radius=1.0, max_depth=19_000.0,
+                st, pk, gap, search_radius=1.0, depth_max=19_000.0,
                 latref0=42.0, lonref0=13.1, latitude_center=42.0, SAnum=number,
             )  # fmt: skip
             assert len(out["pick_row"]) == 47

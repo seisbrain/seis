@@ -28,7 +28,7 @@ use crate::common::{
 };
 
 settings! { Params {
-    max_frequency, slw, sample_rate, supp_factor, isurf, sw_flat_earth_transform,
+    frequency_max, slw, sample_rate, supp_factor, isurf, sw_flat_earth_transform,
     vp_res, vs_res, ro_res, sw_algorithm, wavelet_duration,
 } }
 
@@ -87,7 +87,7 @@ fn model(v: &[ArrayView1<'_, f64>], layers: bool) -> PyResult<Model> {
 /// layer with ``layers``, else QSEIS's nodes), vp, vs (m/s), density
 /// (kg/m³), qp and qs. Returns a dict of ``data`` (float64, ``(source
 /// depth, receiver depth, distance, component, time)``), ``t0`` and
-/// ``static`` (float64) and the floats ``dt`` and ``max_frequency``.
+/// ``static`` (float64) and the floats ``dt`` and ``frequency_max``.
 /// ``t0`` (float64, ``(source depth, receiver depth, distance)``) is the
 /// start of each trace's window. ``legacy`` reproduces QSEIS.
 #[pyfunction(name = "compute")]
@@ -161,7 +161,7 @@ fn compute_py<'py>(
         .map_err(value_error)
     })??;
     let c = columns!(py, out; array data, array t0, array "static" => static_, scalar dt,
-        scalar max_frequency);
+        scalar frequency_max);
     let out = c.into_dict();
     a.attach(&out)?;
     Ok(out)

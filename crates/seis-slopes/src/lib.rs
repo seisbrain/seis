@@ -52,8 +52,8 @@ const BLOCK: usize = 4096;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Params {
     /// The range of slopes (s/m).
-    pub min_slope: f64,
-    pub max_slope: f64,
+    pub slope_min: f64,
+    pub slope_max: f64,
     /// From a channel to the next (m), negative where they are in falling
     /// order.
     pub channel_step: f64,
@@ -111,12 +111,12 @@ struct Scan {
 impl Scan {
     fn new(shape: (usize, usize), p: &Params) -> Result<Scan> {
         let (low, high) = (
-            finite("min_slope", p.min_slope)?,
-            finite("max_slope", p.max_slope)?,
+            finite("slope_min", p.slope_min)?,
+            finite("slope_max", p.slope_max)?,
         );
         if low >= high {
-            let rule = format!("must be above min_slope, {low}");
-            return Err(CheckError::new("max_slope", rule).got(high));
+            let rule = format!("must be above slope_min, {low}");
+            return Err(CheckError::new("slope_max", rule).got(high));
         }
         let sample_step = positive("sample_step", p.sample_step)?;
         positive("channel_step", p.channel_step.abs())?;

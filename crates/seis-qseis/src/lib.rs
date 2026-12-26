@@ -25,7 +25,7 @@
 //! in m per N·m (moment tensors) or m per N (forces). Z is up, R
 //! horizontal away from the source and T R turned 90° clockwise seen
 //! from above (ObsPy's `NE->RT`). The traces are point samples of a
-//! zero-phase response, flat to [`Output::max_frequency`] and tapered to
+//! zero-phase response, flat to [`Output::frequency_max`] and tapered to
 //! zero at twice it by a half-cosine ([`band`]), as the other engines of
 //! `seis.synthetic` define it. With [`Params::legacy_qseis`] they are band-limited
 //! by QSEIS's wavelet instead, a normalised squared half-sine of duration
@@ -45,9 +45,9 @@ use seis_check::{CheckError, check_size, checked_product};
 use thiserror::Error;
 
 pub use model::Model;
-/// The band limit, its highest `max_frequency` and the FFT length, shared
+/// The band limit, its highest `frequency_max` and the FFT length, shared
 /// with `seis-hspec96` (`seis_greens::band`): non-legacy runs pad their
-/// windows to [`MIN_WINDOW_PERIODS`] periods of `max_frequency` and so
+/// windows to [`MIN_WINDOW_PERIODS`] periods of `frequency_max` and so
 /// that the damping undone at their end stays below [`MAX_UNDAMPING`].
 pub use seis_greens::band::{
     LEAD_PERIODS, MAX_FREQUENCY_FRACTION, MAX_UNDAMPING, MIN_LEAD_PERIODS, MIN_WINDOW_PERIODS, band,
@@ -56,7 +56,7 @@ pub use seis_greens::band::{
 /// `f·τ` at which QSEIS's wavelet of duration τ, a normalised squared
 /// half-sine, attenuates by 2 %: its spectrum `sinc(fτ) / (1 − (fτ)²)` is
 /// 0.98 there (and 0.5 at `fτ = 1`). With [`Params::legacy_qseis`],
-/// [`Output::max_frequency`] is this over τ.
+/// [`Output::frequency_max`] is this over τ.
 pub const MAX_FREQUENCY_TAU: f64 = 0.176_812_262_765_858_8;
 
 /// The duration in samples of QSEIS's wavelet with
@@ -160,7 +160,7 @@ pub struct Params {
     /// twice it ([`band`]), so at most half the Nyquist frequency (the
     /// default, if None; [`MAX_FREQUENCY_FRACTION`]). Not with
     /// [`Params::legacy_qseis`].
-    pub max_frequency: Option<f64>,
+    pub frequency_max: Option<f64>,
     /// Duration τ of QSEIS's wavelet in samples (QSEIS's
     /// `wavelet_duration`), at least 1; [`LEGACY_WAVELET_SAMPLES`] if None.
     /// With [`Params::legacy_qseis`] only.
@@ -190,7 +190,7 @@ impl Default for Params {
             sample_rate: None,
             supp_factor: 0.1,
             isurf: 0,
-            max_frequency: None,
+            frequency_max: None,
             wavelet_duration: None,
             sw_flat_earth_transform: false,
             vp_res: 0.001,
@@ -244,15 +244,15 @@ impl Params {
                 self.isurf
             )));
         }
-        if let Some(f) = self.max_frequency {
+        if let Some(f) = self.frequency_max {
             if !(f.is_finite() && f > 0.0) {
                 return Err(invalid(format!(
-                    "max_frequency: must be finite and positive, got {f}"
+                    "frequency_max: must be finite and positive, got {f}"
                 )));
             }
             if self.legacy_qseis {
                 return Err(invalid(
-                    "max_frequency: does not apply to legacy runs, which band-limit with \
+                    "frequency_max: does not apply to legacy runs, which band-limit with \
                      QSEIS's wavelet: give wavelet_duration",
                 ));
             }
@@ -266,7 +266,7 @@ impl Params {
             if !self.legacy_qseis {
                 return Err(invalid(
                     "wavelet_duration applies only with legacy_qseis: give \
-                     max_frequency",
+                     frequency_max",
                 ));
             }
         }
@@ -313,7 +313,7 @@ pub struct Output {
     /// The top of the flat band (Hz); with [`Params::legacy_qseis`], the
     /// frequency up to which QSEIS's wavelet attenuates by less than 2 %
     /// ([`MAX_FREQUENCY_TAU`] over its duration).
-    pub max_frequency: f64,
+    pub frequency_max: f64,
 }
 
 /// The indices in [`COMPONENTS`] of the component names `names`.
@@ -421,7 +421,7 @@ pub fn compute_with_starts(
                     if t + lead > tp + 1e-9 * tp.abs().max(1.0) {
                         return Err(invalid(format!(
                             "a trace would start at {t:.3} s, less than {MIN_LEAD_PERIODS} / \
-                             max_frequency ({lead:.3} s) before its first P arrival at \
+                             frequency_max ({lead:.3} s) before its first P arrival at \
                              {tp:.3} s (source depth {zs} m, receiver depth {zr} m, \
                              distance {r} m): start it earlier, as the band-limited \
                              response rings before the arrival"
@@ -479,7 +479,7 @@ pub fn compute_with_starts(
         t0,
         static_,
         dt: sampling.dt,
-        max_frequency: band_top(params, sampling.dt),
+        frequency_max: band_top(params, sampling.dt),
     })
 }
 
@@ -542,7 +542,7 @@ fn band_top(params: &Params, dt: f64) -> f64 {
     if params.legacy_qseis {
         MAX_FREQUENCY_TAU / (wavelet_samples(params) * dt)
     } else {
-        params.max_frequency.unwrap_or(MAX_FREQUENCY_FRACTION / dt)
+        params.frequency_max.unwrap_or(MAX_FREQUENCY_FRACTION / dt)
     }
 }
 
@@ -617,7 +617,7 @@ fn check_request(
         }
         if fmax > highest * (1.0 + 1e-9) {
             return Err(invalid(format!(
-                "max_frequency: must be at most half the Nyquist frequency ({highest} Hz): \
+                "frequency_max: must be at most half the Nyquist frequency ({highest} Hz): \
                  the taper above it reaches twice it"
             )));
         }
@@ -663,7 +663,7 @@ fn check_request(
     let grid = grid(params, sampling, end, settle)?;
     if !params.legacy_qseis && fmax < grid.df {
         return Err(invalid(format!(
-            "max_frequency: must be at least one frequency step ({:.3e} Hz, the inverse \
+            "frequency_max: must be at least one frequency step ({:.3e} Hz, the inverse \
              of the padded window): raise it or lower the sampling rate",
             grid.df
         )));
@@ -701,7 +701,7 @@ struct Grid {
 /// after the origin time) and settle at most `settle` s after they start:
 /// QSEIS's (every frequency below the Nyquist frequency, damped over the
 /// window) with [`Params::legacy_qseis`]; otherwise those up to twice
-/// `max_frequency`, over an FFT padded as `seis_greens::band::fft_length`
+/// `frequency_max`, over an FFT padded as `seis_greens::band::fft_length`
 /// says and damped over its period.
 fn grid(params: &Params, sampling: Sampling, end: f64, settle: f64) -> Result<Grid> {
     let dt = sampling.dt;
@@ -733,7 +733,7 @@ fn grid(params: &Params, sampling: Sampling, end: f64, settle: f64) -> Result<Gr
         ));
     }
     // QSEIS computes every frequency below the Nyquist frequency; the band
-    // ends at twice max_frequency.
+    // ends at twice frequency_max.
     let nf = if params.legacy_qseis {
         nt
     } else {

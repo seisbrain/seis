@@ -42,9 +42,9 @@ pub struct Params {
     pub n_stretch: Option<usize>,
     /// Low corner of the band the traces were filtered to (Hz), required
     /// (for the error).
-    pub freqmin: Option<f64>,
+    pub frequency_min: Option<f64>,
     /// High corner of the band (Hz), required.
-    pub freqmax: Option<f64>,
+    pub frequency_max: Option<f64>,
 }
 
 impl Default for Params {
@@ -54,8 +54,8 @@ impl Default for Params {
             side: Side::Both,
             max_dvv: 0.1,
             n_stretch: None,
-            freqmin: None,
-            freqmax: None,
+            frequency_min: None,
+            frequency_max: None,
         }
     }
 }
@@ -64,7 +64,7 @@ impl Params {
     /// Checks the parameters on their own.
     pub fn validate(&self) -> Result<()> {
         lag_window(self.lag_window)?;
-        band(self.freqmin, self.freqmax)?;
+        band(self.frequency_min, self.frequency_max)?;
         if !(self.max_dvv.is_finite() && self.max_dvv > 0.0 && self.max_dvv < 1.0) {
             return Err(DvvError::invalid(format!(
                 "max_dvv: must be in (0, 1), got {}",
@@ -100,13 +100,13 @@ pub struct Output {
 pub const MAX_STRETCH: usize = 1 << 20;
 
 /// The default number of grid points: an odd number (so that the grid
-/// holds 0) whose step is at most `1 / (4 freqmax t_max)`, a quarter of
+/// holds 0) whose step is at most `1 / (4 frequency_max t_max)`, a quarter of
 /// the shortest period at the largest lag `t_max` (s). The coefficient's
-/// central peak is about `1 / (2 freqmax t_max)` wide on each side, so a
+/// central peak is about `1 / (2 frequency_max t_max)` wide on each side, so a
 /// coarser grid can miss it and lock onto a side lobe.
 #[must_use]
-pub fn grid_points(max_dvv: f64, freqmax: f64, t_max: f64) -> usize {
-    let half = (4.0 * max_dvv * freqmax * t_max).ceil().max(1.0);
+pub fn grid_points(max_dvv: f64, frequency_max: f64, t_max: f64) -> usize {
+    let half = (4.0 * max_dvv * frequency_max * t_max).ceil().max(1.0);
     if half >= MAX_STRETCH as f64 {
         MAX_STRETCH + 1
     } else {
@@ -353,16 +353,16 @@ fn measure_row(
 }
 
 /// The error of a stretching dv/v (Weaver et al., 2011, eq. 20): the rms
-/// of `e` for a coefficient `cc` in the band `freqmin..freqmax` (Hz), where
+/// of `e` for a coefficient `cc` in the band `frequency_min..frequency_max` (Hz), where
 /// `squared_lags` (s^3) is the integral of `t^2` over the lag window. As
 /// printed that is `(t2^3 - t1^3) / 3`, for a coda equally strong at all
 /// lags; [`stretching`] weights the lags by the reference's energy.
 #[must_use]
-pub fn weaver_error(cc: f64, squared_lags: f64, freqmin: f64, freqmax: f64) -> f64 {
+pub fn weaver_error(cc: f64, squared_lags: f64, frequency_min: f64, frequency_max: f64) -> f64 {
     let x = cc.min(1.0);
-    let t = 1.0 / (freqmax - freqmin);
+    let t = 1.0 / (frequency_max - frequency_min);
     let pi = std::f64::consts::PI;
-    let wc = pi * (freqmin + freqmax);
+    let wc = pi * (frequency_min + frequency_max);
     // In this order the factors stay in range for bands far from 1 Hz.
     (1.0 - x * x).sqrt() / (2.0 * x) * t.sqrt() / wc
         * (2.0 * (pi / 2.0).sqrt() / squared_lags).sqrt()
@@ -377,11 +377,11 @@ pub fn weaver_error(cc: f64, squared_lags: f64, freqmin: f64, freqmax: f64) -> f
 pub fn stretching(input: &Input<'_>, params: &Params) -> Result<Output> {
     params.validate()?;
     let (window, side) = (lag_window(params.lag_window)?, params.side);
-    let (fmin, fmax) = band(params.freqmin, params.freqmax)?;
+    let (fmin, fmax) = band(params.frequency_min, params.frequency_max)?;
     let g = input.geometry(window, side)?;
     if fmax > g.sampling_rate / 2.0 {
         return Err(DvvError::invalid(format!(
-            "freqmax ({fmax} Hz) must not exceed the Nyquist frequency ({} Hz)",
+            "frequency_max ({fmax} Hz) must not exceed the Nyquist frequency ({} Hz)",
             g.sampling_rate / 2.0
         )));
     }
@@ -444,8 +444,8 @@ mod tests {
         Params {
             lag_window: Some(window),
             side,
-            freqmin: Some(0.5),
-            freqmax: Some(3.0),
+            frequency_min: Some(0.5),
+            frequency_max: Some(3.0),
             ..Params::default()
         }
     }
@@ -579,7 +579,7 @@ mod tests {
                 ..p.clone()
             },
             Params {
-                freqmin: None,
+                frequency_min: None,
                 ..p.clone()
             },
             Params {
@@ -762,7 +762,7 @@ mod tests {
             start_lag: 0.0,
         };
         let mut p = params((150.0, 270.0), Side::Causal);
-        p.freqmax = Some(2.0);
+        p.frequency_max = Some(2.0);
         let out = stretching(&inp, &p).unwrap();
         assert_eq!(out.status[0], 0);
         assert!(out.dvv[0].abs() < 1e-9 && out.cc[0] > 1.0 - 1e-12);
@@ -771,7 +771,7 @@ mod tests {
         assert!(coarse.status[0] != 0 || coarse.dvv[0].abs() > 1e-3);
         // A band above Nyquist.
         p.n_stretch = None;
-        p.freqmax = Some(10.5);
+        p.frequency_max = Some(10.5);
         assert!(stretching(&inp, &p).is_err());
         // A default grid larger than MAX_STRETCH: 600 s at 1 kHz, to 500 Hz.
         let n = 600_001;
@@ -785,7 +785,7 @@ mod tests {
         };
         let mut p = params((1.0, 600.0), Side::Causal);
         p.max_dvv = 0.5;
-        p.freqmax = Some(500.0);
+        p.frequency_max = Some(500.0);
         let err = stretching(&long, &p).unwrap_err().to_string();
         assert!(err.contains("n_stretch"), "{err}");
     }

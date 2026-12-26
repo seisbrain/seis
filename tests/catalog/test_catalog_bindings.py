@@ -46,7 +46,7 @@ DECLUSTER = {
     "decluster_links": {"completeness_magnitude": 2.0},
     "decluster_nearest_neighbors": {"threshold": 1e-5},
     "fit_etas": {"completeness_magnitude": 2.0, "region": REGION},
-    "simulate_etas": {"model": MODEL, "region": REGION, "start": 1.5e9, "end": 1.6e9},
+    "simulate_etas": dict(model=MODEL, region=REGION, time_min=1.5e9, time_max=1.6e9),
 }
 
 

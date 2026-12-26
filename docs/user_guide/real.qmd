@@ -35,6 +35,7 @@ located = hypo.locate(events, ex.inventory, ex.model).catalog
 | `depth_max`, `depth_spacing` | 40000, 2000 | Deepest source tried (m below sea level; the first is at 0) and the spacing. Deeper events come out at `depth_max`, or not at all: a `SearchEdgeWarning` counts them. |
 | `min_picks` | 8 | Fewest picks of an event, P and S together. The option that matters most: [choose it](octo.qmd#shifted-picks) for your network. |
 | `min_p_picks`, `min_s_picks` | 3, 0 | Fewest P and S picks of an event (Octo counts stations). |
+| `min_p_and_s_picks` | 0 | Fewest stations with both. A few of them, such as 3, keep out many false events, but P picks alone then make none. |
 | `max_rms` | 0.5 | Largest scatter (s) of the origin times that the picks give, about their median. Events above it are left out ([what a larger one brings](#min-picks)). The default is for sources tried at most 1.2 s of S travel time apart (4 km at 3500 m/s). Raise it in proportion where they are farther apart: in slow rocks, or with a coarser `horizontal_spacing`. |
 | `max_station_distance` | the extent of the network | Farthest station (m) whose picks count, more the nearer they are. `inf` is no limit, and gives all stations nearly the same weight: give it with 8 stations or fewer, where the setting `rweig` else leaves out events away from the middle. |
 

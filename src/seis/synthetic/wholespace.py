@@ -17,7 +17,6 @@ import math
 from collections.abc import Sequence
 
 from seis.citations import cite
-from seis.core._params import compiled_names
 from seis.core.earth import LayeredModel
 from seis.synthetic._engine import axis, rate_groups
 from seis.synthetic._store import (
@@ -43,7 +42,6 @@ LEAD_SAMPLES = 2
 
 
 @cite("aki2002")
-@compiled_names(vp="velocity_p", vs="velocity_s")
 def compute(
     *,
     velocity_p: float,

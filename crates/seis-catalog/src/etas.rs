@@ -151,8 +151,8 @@ pub struct Params {
     /// The first and the last time (s) of the events that the model explains;
     /// by default those of all events given, small ones too. Earlier events
     /// trigger only.
-    pub start: Option<f64>,
-    pub end: Option<f64>,
+    pub time_min: Option<f64>,
+    pub time_max: Option<f64>,
     /// Width of the bins that magnitudes are rounded to.
     pub magnitude_bin: f64,
     /// Fit as `etas` does, for the tests: with all aftershocks of an event in
@@ -164,8 +164,8 @@ pub struct Params {
 impl Default for Params {
     fn default() -> Self {
         Self {
-            start: None,
-            end: None,
+            time_min: None,
+            time_max: None,
             magnitude_bin: magnitude::Params::default().magnitude_bin,
             as_original: false,
         }
@@ -699,9 +699,9 @@ impl<'a> Problem<'a> {
             let error = CheckError::new("completeness_magnitude", rule);
             return Err(error.got(completeness_magnitude));
         }
-        let start = finite("start", params.start.unwrap_or(e.time[0]))?;
-        let end = finite("end", params.end.unwrap_or(e.time[e.len() - 1]))?;
-        require("end", end, end > start, "must be after the start")?;
+        let start = finite("time_min", params.time_min.unwrap_or(e.time[0]))?;
+        let end = finite("time_max", params.time_max.unwrap_or(e.time[e.len() - 1]))?;
+        require("time_max", end, end > start, "must be after time_min")?;
         let used: Vec<usize> = large.into_iter().filter(|&i| e.time[i] <= end).collect();
 
         let order: Vec<usize> = used.iter().map(|&i| e.order[i]).collect();
@@ -1084,14 +1084,14 @@ pub fn fit(
 #[derive(Clone, Debug, PartialEq)]
 pub struct SimulationParams {
     /// The largest magnitude; infinite for no limit.
-    pub max_magnitude: f64,
+    pub magnitude_max: f64,
     pub seed: u64,
 }
 
 impl Default for SimulationParams {
     fn default() -> Self {
         Self {
-            max_magnitude: f64::INFINITY,
+            magnitude_max: f64::INFINITY,
             seed: 0,
         }
     }
@@ -1133,28 +1133,29 @@ fn growth_inverse(a: f64, g: f64) -> f64 {
     if a == 0.0 { g } else { (a * g).ln_1p() / a }
 }
 
-/// A random catalog of the events from `start` to `end` (s): those of the
-/// background in the region, the aftershocks of the `earlier` events up to the
-/// start, itself included, and the aftershocks of all of these.
+/// A random catalog of the events from `time_min` to `time_max` (s): those of
+/// the background in the region, the aftershocks of the `earlier` events up to
+/// the start, itself included, and the aftershocks of all of these.
 pub fn simulate(
     model: &Model,
     region: &Region,
-    start: f64,
-    end: f64,
+    time_min: f64,
+    time_max: f64,
     earlier: &Events,
     params: &SimulationParams,
 ) -> Result<Simulated> {
     model.validate()?;
-    finite("start", start)?;
-    finite("end", end)?;
-    require("end", end, end > start, "must be after the start")?;
-    let max_magnitude = not_nan("max_magnitude", params.max_magnitude)?;
-    let above = max_magnitude - model.reference_magnitude;
+    finite("time_min", time_min)?;
+    finite("time_max", time_max)?;
+    let rule = "must be after time_min";
+    require("time_max", time_max, time_max > time_min, rule)?;
+    let magnitude_max = not_nan("magnitude_max", params.magnitude_max)?;
+    let above = magnitude_max - model.reference_magnitude;
     let rule = "must be above the reference magnitude";
-    require("max_magnitude", max_magnitude, above > 0.0, rule)?;
+    require("magnitude_max", magnitude_max, above > 0.0, rule)?;
     let given = Timeline::new(earlier)?;
     let n_given = given.len();
-    let duration = (end - start) / DAY;
+    let duration = (time_max - time_min) / DAY;
     let mut law = Law {
         ln_rate: 0.0,
         alpha: model.alpha,
@@ -1176,9 +1177,9 @@ pub fn simulate(
     let mut quakes = Vec::new();
     for (&k, &time) in given.order.iter().zip(&given.time) {
         let above = earlier.magnitude[k] - model.reference_magnitude;
-        if time <= start && above > -1e-6 {
+        if time <= time_min && above > -1e-6 {
             quakes.push(Quake {
-                time: (time - start) / DAY,
+                time: (time - time_min) / DAY,
                 place: (earlier.latitude[k], earlier.longitude[k]),
                 above,
                 parent: k as i64, // (its own position)
@@ -1263,7 +1264,9 @@ pub fn simulate(
     };
     let sorted = || order.iter().map(|&i| &new[i]);
     Ok(Simulated {
-        time: sorted().map(|q| (start + DAY * q.time).min(end)).collect(),
+        time: sorted()
+            .map(|q| (time_min + DAY * q.time).min(time_max))
+            .collect(),
         latitude: sorted().map(|q| q.place.0).collect(),
         longitude: sorted().map(|q| q.place.1).collect(),
         magnitude: sorted()
@@ -1360,8 +1363,8 @@ mod tests {
         /// What a fit from 0 to `END` solves.
         fn problem<'a>(&self, region: &'a Region) -> Problem<'a> {
             let params = Params {
-                start: Some(0.0),
-                end: Some(END),
+                time_min: Some(0.0),
+                time_max: Some(END),
                 ..Params::default()
             };
             Problem::new(&self.events(), 3.0, region, &params).unwrap()
@@ -1643,8 +1646,8 @@ mod tests {
             magnitude: &with(main.magnitude, &s.magnitude),
         };
         let params = Params {
-            start: Some(0.0),
-            end: Some(end),
+            time_min: Some(0.0),
+            time_max: Some(end),
             magnitude_bin: 0.0,
             ..Params::default()
         };
@@ -1675,8 +1678,8 @@ mod tests {
             magnitude: &[2.0, 3.0, 4.0, 2.0],
         };
         let given = Params {
-            start: Some(-9.0 * DAY),
-            end: Some(365.0 * DAY),
+            time_min: Some(-9.0 * DAY),
+            time_max: Some(365.0 * DAY),
             ..Params::default()
         };
         // (as text, in which NaN is the same as NaN)
@@ -1701,7 +1704,7 @@ mod tests {
             let of = |seed| {
                 let params = SimulationParams {
                     seed,
-                    max_magnitude: 5.0,
+                    magnitude_max: 5.0,
                 };
                 simulate(&model, &region(), DAY, 8.0 * DAY, &main, &params).unwrap()
             };
@@ -1731,7 +1734,7 @@ mod tests {
             };
             let params = SimulationParams {
                 seed,
-                max_magnitude: 3.0,
+                magnitude_max: 3.0,
             };
             let s = simulate(&model, &region(), 0.0, 365.0 * DAY, &main, &params).unwrap();
             let law = Law::new(&model.theta());
@@ -1914,7 +1917,7 @@ mod tests {
             magnitude: &[7.5],
         };
         let params = SimulationParams {
-            max_magnitude: 5.0,
+            magnitude_max: 5.0,
             seed: 2,
         };
         let s = simulate(&model, &region(), 0.0, END, &main, &params).unwrap();
@@ -2026,10 +2029,10 @@ mod tests {
         assert!(error(&catalog, 19.0, all()).contains("completeness_magnitude"));
         assert!(error(&catalog, f64::NAN, all()).contains("completeness_magnitude"));
         let end = Params {
-            end: Some(-1.0),
+            time_max: Some(-1.0),
             ..all()
         };
-        assert!(error(&catalog, 3.0, end).contains("end: must be after the start"));
+        assert!(error(&catalog, 3.0, end).contains("time_max: must be after time_min"));
         let bin = Params {
             magnitude_bin: 7.0,
             ..all()
@@ -2042,17 +2045,17 @@ mod tests {
         let message = error(&elsewhere, 3.0, all());
         assert!(message.starts_with("region: must have events"), "{message}");
 
-        let error = |model: Model, start, end, max_magnitude| {
+        let error = |model: Model, time_min, time_max, magnitude_max| {
             let params = SimulationParams {
-                max_magnitude,
+                magnitude_max,
                 seed: 0,
             };
-            let s = simulate(&model, &region(), start, end, &NO_EVENTS, &params);
+            let s = simulate(&model, &region(), time_min, time_max, &NO_EVENTS, &params);
             s.unwrap_err().to_string()
         };
         let infinite = f64::INFINITY;
-        assert!(error(MODEL, 1.0, 1.0, infinite).contains("end"));
-        assert!(error(MODEL, 0.0, 1.0, 2.0).contains("max_magnitude"));
+        assert!(error(MODEL, 1.0, 1.0, infinite).contains("time_max"));
+        assert!(error(MODEL, 0.0, 1.0, 2.0).contains("magnitude_max"));
         let endless = Model {
             tau: infinite,
             p: 1.0,

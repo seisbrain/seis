@@ -551,7 +551,7 @@ impl Case {
                 if c.fix_depth { 'T' } else { 'F' }
             ),
             format!("MIN {}", c.min_stations),
-            format!("ERR {:.3}", c.pick_uncertainty),
+            format!("ERR {:.3}", c.reading_error),
             "ERF T".into(),
             "REP F F".into(),
             "TOP F".into(),

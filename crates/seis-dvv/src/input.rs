@@ -121,31 +121,29 @@ impl Geometry {
 /// The lag window `(lag_min, lag_max)`, required and checked.
 pub(crate) fn lag_window(window: Option<(f64, f64)>) -> Result<(f64, f64)> {
     let Some((lo, hi)) = window else {
-        return Err(DvvError::invalid(
-            "lag_window is required: (lag_min, lag_max) in s",
-        ));
+        return Err(DvvError::invalid("lag_min and lag_max are required (s)"));
     };
     if !(lo.is_finite() && hi.is_finite() && lo >= 0.0 && hi > lo) {
         return Err(DvvError::invalid(format!(
-            "lag_window: must be (lag_min, lag_max) with 0 <= lag_min < lag_max (s), got \
-             ({lo}, {hi})"
+            "lag_min and lag_max: must have 0 <= lag_min < lag_max (s), got {lo} and {hi}"
         )));
     }
     Ok((lo, hi))
 }
 
-/// The frequency band `(freqmin, freqmax)`, required and checked.
-pub(crate) fn band(freqmin: Option<f64>, freqmax: Option<f64>) -> Result<(f64, f64)> {
-    let (Some(lo), Some(hi)) = (freqmin, freqmax) else {
+/// The frequency band `(frequency_min, frequency_max)`, required and checked.
+pub(crate) fn band(frequency_min: Option<f64>, frequency_max: Option<f64>) -> Result<(f64, f64)> {
+    let (Some(lo), Some(hi)) = (frequency_min, frequency_max) else {
         return Err(DvvError::invalid(
-            "freqmin and freqmax are required: the band the traces were filtered to (Hz)",
+            "frequency_min and frequency_max are required: the band the traces were \
+             filtered to (Hz)",
         ));
     };
-    positive("freqmin", lo)?;
-    positive("freqmax", hi)?;
+    positive("frequency_min", lo)?;
+    positive("frequency_max", hi)?;
     if hi <= lo {
         return Err(DvvError::invalid(format!(
-            "freqmax ({hi}) must be above freqmin ({lo})"
+            "frequency_max ({hi}) must be above frequency_min ({lo})"
         )));
     }
     Ok((lo, hi))
@@ -178,14 +176,14 @@ impl Input<'_> {
             let last = ((hi - self.start_lag) * fs + SAMPLE_TOLERANCE).floor();
             if first < 0.0 || last > (n - 1) as f64 {
                 return Err(DvvError::invalid(format!(
-                    "lag_window: the waveforms have lags from {} to {end_lag} s, not {lo} to \
-                     {hi} s; change lag_window, side or zero_lag",
+                    "lag_min and lag_max: the waveforms have lags from {} to {end_lag} s, not \
+                     {lo} to {hi} s; change lag_min and lag_max, side or zero_lag",
                     self.start_lag
                 )));
             }
             if last - first < 1.0 {
                 return Err(DvvError::invalid(format!(
-                    "lag_window: lags {lo} to {hi} s hold fewer than 2 samples"
+                    "lag_min and lag_max: lags {lo} to {hi} s hold fewer than 2 samples"
                 )));
             }
             Ok(Segment {
@@ -204,7 +202,7 @@ impl Input<'_> {
                 let (a, c) = (segment(-hi, -lo)?, segment(lo, hi)?);
                 if a.first + a.len > c.first {
                     return Err(DvvError::invalid(
-                        "lag_window: with side=\"both\" and lag_min 0 the two sides share \
+                        "lag_min and lag_max: with side=\"both\" and lag_min 0 the two sides share \
                          the zero-lag sample; use lag_min > 0",
                     ));
                 }

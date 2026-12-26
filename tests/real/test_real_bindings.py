@@ -50,8 +50,9 @@ class TestSettings:
     def test_defaults(self):
         d = R.DEFAULTS
         assert (d["min_p_picks"], d["min_s_picks"], d["min_picks"]) == (3, 0, 8)
+        assert d["min_p_and_s_picks"] == 0
         assert d["max_rms"] == 0.5 and d["drt"] == 0.0
-        assert d["max_depth"] == 40_000.0 and d["depth_spacing"] == 2_000.0
+        assert d["depth_max"] == 40_000.0 and d["depth_spacing"] == 2_000.0
         # what no option with a default or setting is
         assert not {"search_radius", "legacy_real"} & d.keys()
         assert R.M_PER_DEGREE == 111_190.0
@@ -70,7 +71,7 @@ class TestSettings:
             {"search_radius": -1.0},
             {"horizontal_spacing": 0.0},
             {"depth_spacing": np.nan},
-            {"max_depth": -5.0},
+            {"depth_max": -5.0},
             {"max_rms": -1.0},
             {"rsel": np.inf},
             {"SAcoef": 1.5},
@@ -162,7 +163,7 @@ class TestAssociate:
             search_radius=FAST["search_radius"] / 111_190.0,
             horizontal_spacing=FAST["horizontal_spacing"] / 111_190.0,
             SAnum=FAST["SAnum"],
-            max_depth=FAST["max_depth"] / 1000,
+            depth_max=FAST["depth_max"] / 1000,
             _native=True,
         )
         ref = _run(case)

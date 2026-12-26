@@ -19,42 +19,47 @@ pub enum Motion {
 
 /// The filter of one station: band edges in Hz.
 ///
-/// `freq_min` 0 is `1 / (n dt)`, as ISOLA (a band-pass cannot start at
-/// zero); `freq_max` at or above Nyquist makes a high-pass; `freq_min` 0
-/// with an infinite `freq_max` filters nothing. An error unless
+/// `frequency_min` 0 is `1 / (n dt)`, as ISOLA (a band-pass cannot start at
+/// zero); `frequency_max` at or above Nyquist makes a high-pass; `frequency_min` 0
+/// with an infinite `frequency_max` filters nothing. An error unless
 /// `sampling_rate` is positive and finite.
 pub fn station_filter(
-    freq_min: f64,
-    freq_max: f64,
+    frequency_min: f64,
+    frequency_max: f64,
     sampling_rate: f64,
     n: usize,
 ) -> Result<Option<Filter>> {
     positive("sampling_rate", sampling_rate)?;
-    if !(freq_min.is_finite() && freq_min >= 0.0) || freq_max.is_nan() || freq_max <= freq_min {
+    if !(frequency_min.is_finite() && frequency_min >= 0.0)
+        || frequency_max.is_nan()
+        || frequency_max <= frequency_min
+    {
         return Err(IsolaError::invalid(format!(
-            "each station needs 0 <= freqmin < freqmax (Hz), not {freq_min} and {freq_max}"
+            "each station needs 0 <= frequency_min < frequency_max (Hz), not {frequency_min} \
+             and {frequency_max}"
         )));
     }
-    if freq_min == 0.0 && freq_max == f64::INFINITY {
+    if frequency_min == 0.0 && frequency_max == f64::INFINITY {
         return Ok(None);
     }
     let nyquist = 0.5 * sampling_rate;
-    let lo = if freq_min == 0.0 {
+    let lo = if frequency_min == 0.0 {
         sampling_rate / n as f64
     } else {
-        freq_min
+        frequency_min
     };
     if lo >= nyquist {
         return Err(IsolaError::invalid(format!(
-            "freqmin {freq_min} Hz is not below the Nyquist frequency {nyquist} Hz"
+            "frequency_min {frequency_min} Hz is not below the Nyquist frequency {nyquist} Hz"
         )));
     }
-    if lo >= freq_max {
+    if lo >= frequency_max {
         return Err(IsolaError::invalid(format!(
-            "freqmin 0 starts the band at 1 / (n dt) = {lo} Hz, not below freqmax {freq_max} Hz"
+            "frequency_min 0 starts the band at 1 / (n dt) = {lo} Hz, not below frequency_max \
+             {frequency_max} Hz"
         )));
     }
-    let filter = Filter::new((lo, freq_max), 4, false, sampling_rate);
+    let filter = Filter::new((lo, frequency_max), 4, false, sampling_rate);
     filter
         .map(Some)
         .map_err(|e| IsolaError::invalid(e.to_string()))
@@ -133,7 +138,7 @@ mod tests {
         ] {
             assert!(station_filter(lo, hi, 10.0, 100).is_err(), "{lo} {hi}");
         }
-        // freq_min 0 starts at 1 / (n dt) = 0.1 Hz, above freq_max
+        // frequency_min 0 starts at 1 / (n dt) = 0.1 Hz, above frequency_max
         let e = station_filter(0.0, 0.05, 10.0, 100).unwrap_err();
         assert!(e.to_string().contains("1 / (n dt)"), "{e}");
         // a sampling rate that is not positive and finite, also where

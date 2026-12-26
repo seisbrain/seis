@@ -17,8 +17,8 @@ fuzz_target!(|data: &[u8]| {
         side: c.side,
         max_dvv: b.f64(0.001, 0.99),
         n_stretch: if b.bool() { Some(b.below(200)) } else { None },
-        freqmin: Some(b.f64(0.01, 3.0)),
-        freqmax: Some(b.f64(0.01, 6.0)),
+        frequency_min: Some(b.f64(0.01, 3.0)),
+        frequency_max: Some(b.f64(0.01, 6.0)),
     };
     let input = Input {
         reference: c.reference.view(),

@@ -13,13 +13,12 @@ import pandas as pd
 from seis.associate._picks import Association
 from seis.associate.real.core import SETTINGS, run
 from seis.citations import cite
-from seis.core._params import compiled_names, takes_settings
+from seis.core._params import takes_settings
 from seis.core.earth import ModelLike
 from seis.core.stations import StationsLike
 
 
 @cite("zhang2019real", "zhang2022locflow", "ingber1989", "crotwell1999")
-@compiled_names(max_depth="depth_max")
 @takes_settings(SETTINGS)
 def associate(
     picks: pd.DataFrame,
@@ -36,6 +35,7 @@ def associate(
     min_picks: int = 8,
     min_p_picks: int = 3,
     min_s_picks: int = 0,
+    min_p_and_s_picks: int = 0,
     max_rms: float = 0.5,
     settings: Mapping | None = None,
 ) -> Association:
@@ -63,6 +63,8 @@ def associate(
         Farthest station (m) whose picks count.
     min_picks, min_p_picks, min_s_picks : int, default 8, 3 and 0
         The fewest picks of an event.
+    min_p_and_s_picks : int, default 0
+        The fewest stations with both a P and an S pick.
     max_rms : float, default 0.5
         Largest scatter (s) of the origin times.
     settings : dict, optional
@@ -73,26 +75,7 @@ def associate(
     catalog : seis.core.EventTables
         The events, as `seis.associate.real.associate()` gives them.
     """
-    return Association(
-        run(
-            picks,
-            stations,
-            velocity_model,
-            velocity_p,
-            velocity_s,
-            settings=settings,
-            search_radius=search_radius,
-            horizontal_spacing=horizontal_spacing,
-            depth_max=depth_max,
-            depth_spacing=depth_spacing,
-            max_station_distance=max_station_distance,
-            min_picks=min_picks,
-            min_p_picks=min_p_picks,
-            min_s_picks=min_s_picks,
-            max_rms=max_rms,
-            legacy_real=True,
-        )
-    )
+    return Association(run(**locals(), legacy_real=True))
 
 
 __all__ = ["associate"]

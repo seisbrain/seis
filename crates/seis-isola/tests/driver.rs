@@ -60,8 +60,8 @@ impl Setup {
         Inputs {
             data: self.data.view(),
             weights: self.weights.view(),
-            freq_min: self.fmin.view(),
-            freq_max: self.fmax.view(),
+            frequency_min: self.fmin.view(),
+            frequency_max: self.fmax.view(),
             noise: Some(self.noise.view()),
             sampling_rate: SR,
         }
@@ -129,8 +129,8 @@ fn legacy_gram_is_exact_inside_the_window() {
     let open = Array1::from_elem(NS, f64::INFINITY);
     let zero = Array1::zeros(NS);
     let inp = Inputs {
-        freq_min: zero.view(),
-        freq_max: open.view(),
+        frequency_min: zero.view(),
+        frequency_max: open.view(),
         ..setup.inputs()
     };
     let p = Params {
@@ -349,26 +349,26 @@ fn rejects_bad_inputs() {
     assert!(
         invalid(
             &Inputs {
-                freq_min: f.view(),
+                frequency_min: f.view(),
                 ..inp
             },
             &g,
             &p
         )
-        .contains("freqmin")
+        .contains("frequency_min")
     );
     let f = Array1::from_vec(vec![1.0; NS]);
     assert!(
         invalid(
             &Inputs {
-                freq_max: f.view(),
-                freq_min: f.view(),
+                frequency_max: f.view(),
+                frequency_min: f.view(),
                 ..inp
             },
             &g,
             &p
         )
-        .contains("freqmin")
+        .contains("frequency_min")
     );
     assert!(
         invalid(

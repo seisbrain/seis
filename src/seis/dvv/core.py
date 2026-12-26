@@ -13,11 +13,18 @@ from seis._seis import dvv as _dvv
 from seis.citations import cite
 from seis.core import _lanes, _warn
 from seis.core._checks import in_order, not_negative
-from seis.core._params import Defaults, check_settings, compiled_names, takes_settings
+from seis.core._params import Defaults, check_settings, takes_settings
 from seis.warnings import FitFailedWarning, RiskySettingWarning
 
 #: The parameters of the bindings that are options of the functions.
-_OPTIONS = ("lag_window", "side", "max_dvv", "window_length", "freqmin", "freqmax")
+_OPTIONS = (
+    "lag_window",
+    "side",
+    "max_dvv",
+    "window_length",
+    "frequency_min",
+    "frequency_max",
+)
 
 SETTINGS = Defaults(
     {
@@ -52,13 +59,6 @@ _COLUMNS = {
     "dtw": ("dvv", "dvv_uncertainty", "intercept", "misfit", "status"),
 }
 
-#: The options of the binding that have other names here.
-_names = compiled_names(
-    freqmin="frequency_min",
-    freqmax="frequency_max",
-    lag_window=("lag_min", "lag_max"),
-)
-
 
 def _stations(lanes, lags: bool) -> list[tuple[str, ...]]:
     """The network and station codes of the source, which correlations by
@@ -88,11 +88,11 @@ def _check_pair(one, lanes, lags: bool) -> None:
 
 
 def _measure(
-    method, reference, current, window, zero_lag, settings, **options
+    method, reference, current, lag_min, lag_max, zero_lag, settings, **options
 ) -> pd.DataFrame:
     """The table of ``method``, a function of the binding."""
     params = options | check_settings(settings, _OF_METHOD[method])
-    low, high = in_order("lag", *window)
+    low, high = in_order("lag", lag_min, lag_max)
     params["lag_window"] = not_negative("lag_min", low), high
     _dvv.check_params(method, **params)
     one = _lanes.lanes(reference, lags=True)
@@ -186,7 +186,6 @@ def _measure(
 
 
 @cite("snieder2002", "lobkis2003", "sensschonfelder2006", "weaver2011")
-@_names
 @takes_settings(_OF_METHOD["stretching"])
 def stretching(
     reference,
@@ -274,17 +273,10 @@ def stretching(
 
     More in the [guide](../user-guide/dvv.qmd).
     """
-    window = lag_min, lag_max
-    options = dict(
-        side=side, max_dvv=max_dvv, freqmin=frequency_min, freqmax=frequency_max
-    )
-    return _measure(
-        "stretching", reference, current, window, zero_lag, settings, **options
-    )
+    return _measure("stretching", **locals())
 
 
 @cite("snieder2002", "poupinet1984", "clarke2011", "lecocq2014")
-@_names
 @takes_settings(_OF_METHOD["mwcs"])
 def mwcs(
     reference,
@@ -355,16 +347,10 @@ def mwcs(
 
     More in the [guide](../user-guide/dvv.qmd).
     """
-    window = lag_min, lag_max
-    options = dict(
-        side=side, max_dvv=max_dvv, freqmin=frequency_min, freqmax=frequency_max
-    )
-    options["window_length"] = window_length
-    return _measure("mwcs", reference, current, window, zero_lag, settings, **options)
+    return _measure("mwcs", **locals())
 
 
 @cite("snieder2002", "mikesell2015", "cespedes1995")
-@_names
 @takes_settings(_OF_METHOD["wcc"])
 def wcc(
     reference,
@@ -428,13 +414,10 @@ def wcc(
 
     More in the [guide](../user-guide/dvv.qmd).
     """
-    window = lag_min, lag_max
-    options = dict(side=side, max_dvv=max_dvv, window_length=window_length)
-    return _measure("wcc", reference, current, window, zero_lag, settings, **options)
+    return _measure("wcc", **locals())
 
 
 @cite("snieder2002", "hale2013", "mikesell2015")
-@_names
 @takes_settings(_OF_METHOD["dtw"])
 def dtw(
     reference,
@@ -495,6 +478,4 @@ def dtw(
 
     More in the [guide](../user-guide/dvv.qmd).
     """
-    window = lag_min, lag_max
-    options = dict(side=side, max_dvv=max_dvv)
-    return _measure("dtw", reference, current, window, zero_lag, settings, **options)
+    return _measure("dtw", **locals())

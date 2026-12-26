@@ -14,13 +14,7 @@ from seis._seis import hypoinverse as _hyp
 from seis.core import _warn
 from seis.core import tables as T
 from seis.core._keys import is_path
-from seis.core._params import (
-    Defaults,
-    check_given,
-    check_settings,
-    compiled_names,
-    takes_settings,
-)
+from seis.core._params import Defaults, check_given, check_settings, takes_settings
 from seis.core.earth import ModelLike, model_for
 from seis.core.stations import StationsLike
 from seis.locate._failed import Location, output_results, warn_not_located
@@ -45,7 +39,7 @@ _OPTIONS = (
     "trial_depth",
     "fix_depth",
     "min_picks",
-    "pick_uncertainty",
+    "reading_error",
     "full_weight_distance",
 )
 
@@ -84,7 +78,6 @@ def _s_of_crust(p_model, s_velocity_model, vp_vs_ratio) -> dict:
     return {"s_model": s_velocity_model}
 
 
-@compiled_names(pick_uncertainty="reading_error")
 @takes_settings(_LOCATE_SETTINGS)
 def locate(
     catalog,
@@ -256,13 +249,11 @@ def _locate(
     start_from: str,
     trial_depth,
     fix_depth: bool,
-    reading_error,
     settings: Mapping | None,
     **options,
 ) -> Location:
     """`locate()`, or with ``legacy`` that of `seis.locate.hypoinverse.legacy`."""
-    check_given({"reading_error": reading_error, **options})
-    options["pick_uncertainty"] = reading_error
+    check_given(options)
     _catalog.check_start(start_from)
     if fix_depth and start_from == "station" and trial_depth is None:
         raise ValueError(

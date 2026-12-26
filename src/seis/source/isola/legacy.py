@@ -12,13 +12,12 @@ from collections.abc import Mapping, Sequence
 
 import pandas as pd
 
-from seis.core._params import compiled_names, takes_settings
+from seis.core._params import takes_settings
 from seis.core.earth import ModelLike
 from seis.core.stations import StationsLike
 from seis.source.isola.core import SETTINGS, MomentTensors, _moment_tensors
 
 
-@compiled_names(freqmin="frequency_min", freqmax="frequency_max")
 @takes_settings(SETTINGS)
 def moment_tensors(
     catalog,

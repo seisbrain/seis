@@ -21,12 +21,7 @@ from seis.citations import cite
 from seis.core import _warn
 from seis.core import tables as T
 from seis.core._checks import each, floats, positive
-from seis.core._params import (
-    Defaults,
-    check_settings,
-    compiled_names,
-    takes_settings,
-)
+from seis.core._params import Defaults, check_settings, takes_settings
 from seis.core.earth import LayeredModel, ModelLike
 from seis.core.stations import StationsLike, receiver_elevation
 from seis.taup import travel_time_table
@@ -35,12 +30,13 @@ from seis.warnings import PickSkippedWarning
 #: The parameters of the binding that are options of `associate()`.
 _OPTIONS = (
     "horizontal_spacing",
-    "max_depth",
+    "depth_max",
     "depth_spacing",
     "max_station_distance",
     "min_picks",
     "min_p_picks",
     "min_s_picks",
+    "min_p_and_s_picks",
     "max_rms",
 )
 
@@ -160,7 +156,7 @@ def _times(model: LayeredModel, places: pd.DataFrame, params: dict, legacy: bool
     """
     horizontal = params["horizontal_spacing"] or params["search_radius"] / 5
     spacing = min(horizontal, params["depth_spacing"]) / 2
-    reach, bottom = _reach(places, params), params["max_depth"]
+    reach, bottom = _reach(places, params), params["depth_max"]
     if legacy:
         # (REAL doesn't use the last 0.05 degrees of a table)
         reach += 0.06 * _M_PER_DEGREE
@@ -201,7 +197,6 @@ def _weights(picks: pd.DataFrame, use: np.ndarray) -> np.ndarray:
 
 
 @cite("zhang2019real", "zhang2022locflow", "ingber1989", "crotwell1999")
-@compiled_names(max_depth="depth_max")
 @takes_settings(SETTINGS)
 def associate(
     picks: pd.DataFrame,
@@ -218,6 +213,7 @@ def associate(
     min_picks: int = 8,
     min_p_picks: int = 3,
     min_s_picks: int = 0,
+    min_p_and_s_picks: int = 0,
     max_rms: float = 0.5,
     settings: Mapping | None = None,
 ) -> Association:
@@ -262,6 +258,9 @@ def associate(
         Fewest picks of an event, P and S together.
     min_p_picks, min_s_picks : int, default 3 and 0
         Fewest P picks and S picks of an event.
+    min_p_and_s_picks : int, default 0
+        Fewest stations of an event with both. With 3 there are fewer false events, but
+        no event of P picks alone.
     max_rms : float, default 0.5
         Largest scatter (s) of the origin times that the picks of an event give:
         the root of their mean squared difference from the median, over one less
@@ -329,25 +328,7 @@ def associate(
 
     More in the [REAL guide](../user-guide/real.qmd).
     """
-    return Association(
-        run(
-            picks,
-            stations,
-            velocity_model,
-            velocity_p,
-            velocity_s,
-            settings=settings,
-            search_radius=search_radius,
-            horizontal_spacing=horizontal_spacing,
-            depth_max=depth_max,
-            depth_spacing=depth_spacing,
-            max_station_distance=max_station_distance,
-            min_picks=min_picks,
-            min_p_picks=min_p_picks,
-            min_s_picks=min_s_picks,
-            max_rms=max_rms,
-        )
-    )
+    return Association(run(**locals()))
 
 
 def run(
@@ -358,7 +339,6 @@ def run(
     velocity_s,
     *,
     settings,
-    depth_max,
     legacy_real: bool = False,
     **options,
 ) -> T.EventTables:
@@ -369,7 +349,7 @@ def run(
         settings = check_settings(settings, SETTINGS, ("SAcoef", "seed"), "SAnum 0")
     if settings.get("ielev") is False:
         settings = check_settings(settings, SETTINGS, ("s_vp0", "s_vs0"), "ielev False")
-    params = options | {"max_depth": depth_max} | settings
+    params = options | settings
     # Bad values fail before the picks are read.
     positive("max_rms", params["max_rms"])
     _real.check_params(**params)
@@ -397,7 +377,7 @@ def run(
     if not len(places):
         return T.EventTables()
     if isinstance(model, LayeredModel):
-        params = _windows(model, params["max_depth"]) | params
+        params = _windows(model, params["depth_max"]) | params
         model = _times(model, places, params, legacy_real)
     seconds, phase, reference = relative_inputs(
         prepared.kind, picks["time"].to_numpy(), use, midnight=True
@@ -427,7 +407,7 @@ def run(
     if not len(out["time"]):
         warn_no_event(prepared, options)
     # (the relocation stops at the deepest depth itself)
-    warn_depth_edges(out["depth"], 0.0, out["resolved"]["max_depth"], within=1.0)
+    warn_depth_edges(out["depth"], 0.0, out["resolved"]["depth_max"], within=1.0)
     event = out["pick_event"]
     origins, arrivals = new_associations(
         "real",

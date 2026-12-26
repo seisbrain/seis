@@ -83,7 +83,7 @@ pub struct Config {
     /// at least 4.
     pub min_stations: i64,
     /// Assumed reading and timing error in s (ERR).
-    pub pick_uncertainty: f64,
+    pub reading_error: f64,
     /// Weight of the RMS in the error estimate (ERC).
     pub rms_error_factor: f64,
     /// Iteration limit (CON), at most [`MAX_ITERATIONS`]. Past it,
@@ -157,7 +157,7 @@ impl Config {
             require(name, start, start >= 0, "must not be negative")?;
         }
         for (name, v) in [
-            ("pick_uncertainty", self.pick_uncertainty),
+            ("reading_error", self.reading_error),
             ("drqt", self.min_rms_change),
             ("damp", self.damping.damp),
             ("eigtol", self.damping.eigtol),
@@ -227,7 +227,7 @@ impl Default for Config {
             trial_depth: 5.0,
             fix_depth: false,
             min_stations: 4,
-            pick_uncertainty: 0.10,
+            reading_error: 0.10,
             rms_error_factor: 1.0,
             max_iterations: 20,
             min_adjustment: 0.04,
@@ -329,7 +329,7 @@ mod tests {
         };
         assert!(c.validate().is_err());
         c = Config::default();
-        c.pick_uncertainty = 0.0;
+        c.reading_error = 0.0;
         assert!(c.validate().is_err());
         c = Config::default();
         c.s_weight = -1.0;

@@ -26,13 +26,13 @@ MAX_STATIONS = 21
 _MODES = {"full": 1, "deviatoric": 2, "double_couple": 3}
 
 
-def _allstat(names, weights, freqmin, freqmax) -> str:
+def _allstat(names, weights, fmin, fmax) -> str:
     """allstat.dat: per station the use flag, the weights of NS, EW and Z,
     and the band f1 to f4 (Hz; no tapers: f1 = f2 and f3 = f4)."""
     return "".join(
         f"{name} 1 {' '.join(f'{v:g}' for v in w)} "
         f"{a:9.4f} {a:9.4f} {b:9.4f} {b:9.4f}\n"
-        for name, w, a, b in zip(names, weights, freqmin, freqmax, strict=True)
+        for name, w, a, b in zip(names, weights, fmin, fmax, strict=True)
     )
 
 
@@ -117,8 +117,8 @@ def invert(
     elementary,
     *,
     dt: float,
-    freqmin,
-    freqmax,
+    frequency_min,
+    frequency_max,
     weights=None,
     mode: str = "deviatoric",
     shift_first: int = -10,
@@ -141,7 +141,7 @@ def invert(
         unit elements ``Mrr .. Mtp`` (`read_elemse_inputs()`).
     dt : float
         s.
-    freqmin, freqmax : float or array_like of float
+    frequency_min, frequency_max : float or array_like of float
         The band per station (Hz): ISOLA's ``f1`` and ``f4``.
     weights : array_like of float, optional
         Shape (station, 3); all 1 if None.
@@ -175,8 +175,8 @@ def invert(
     w = np.ones((ns, 3)) if weights is None else np.asarray(weights, dtype=np.float64)
     if w.shape != (ns, 3):
         raise ValueError(f"weights: shape {w.shape}, not ({ns}, 3)")
-    fmin = np.broadcast_to(np.asarray(freqmin, dtype=np.float64), (ns,))
-    fmax = np.broadcast_to(np.asarray(freqmax, dtype=np.float64), (ns,))
+    fmin = np.broadcast_to(np.asarray(frequency_min, dtype=np.float64), (ns,))
+    fmax = np.broadcast_to(np.asarray(frequency_max, dtype=np.float64), (ns,))
     names = [f"S{i:02d}" for i in range(ns)]
     with working_directory(workdir) as wd:
         (wd / "allstat.dat").write_text(_allstat(names, w, fmin, fmax), newline="\n")

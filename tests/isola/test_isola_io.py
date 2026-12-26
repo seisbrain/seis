@@ -250,7 +250,7 @@ def test_the_oracle_wrapper_runs_on_its_own_files(monkeypatch):
     monkeypatch.setattr(ref, "run_program", run)
     data = np.zeros((2, 3, ref.MAX_SAMPLES))
     elementary = np.zeros((1, 2, 3, 6, ref.MAX_SAMPLES))
-    kw = dict(dt=0.3, freqmin=[0.02, 0.03], freqmax=[0.08, 0.1])
+    kw = dict(dt=0.3, frequency_min=[0.02, 0.03], frequency_max=[0.08, 0.1])
     weights = np.array([[1.0, 0.5, 0.0], [1.0] * 3])
     with pytest.raises(Ran) as ran:
         ref.invert(data, elementary, weights=weights, **kw)

@@ -36,9 +36,8 @@ COLUMNS = {
     "dtw": ["dvv", "dvv_uncertainty", "intercept", "misfit", "status"],
 }
 
-#: The options and columns with another name in the bindings.
-COMPILED = {"frequency_min": "freqmin", "frequency_max": "freqmax"}
-COMPILED |= {"dvv_uncertainty": "dvv_error", "misfit": "distance"}
+#: The columns with another name in the bindings.
+COMPILED = {"dvv_uncertainty": "dvv_error", "misfit": "distance"}
 
 every_method = pytest.mark.parametrize("method", CALLS)
 
@@ -49,11 +48,10 @@ def run(method, reference, current, **options):
 
 
 def compiled(options: dict) -> dict:
-    """The ``options`` as the bindings name them."""
+    """The ``options`` as the bindings take them."""
     options = dict(options)
     window = options.pop("lag_min"), options.pop("lag_max")
-    named = {COMPILED.get(name, name): value for name, value in options.items()}
-    return {"lag_window": window} | named
+    return {"lag_window": window} | options
 
 
 def dated(patch, before=0.0) -> seis.Patch:

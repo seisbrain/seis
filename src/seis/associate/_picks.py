@@ -132,13 +132,16 @@ def warn_no_event(prepared: Prepared, minima: dict) -> None:
     """
     For a run without an event, one `seis.warnings.EventSkippedWarning` where the
     picks can make none: all stations' P and S picks, one each, are fewer than one of
-    the ``minima`` (``min_p_picks``, ``min_s_picks``, ``min_picks``).
+    the ``minima`` (``min_p_picks``, ``min_s_picks``, ``min_p_and_s_picks``,
+    ``min_picks``).
     """
     station, kind = prepared.station[prepared.use], prepared.kind[prepared.use]
-    p, s = (len(np.unique(station[kind == phase])) for phase in "PS")
+    with_p, with_s = (set(station[kind == phase]) for phase in "PS")
+    p, s = len(with_p), len(with_s)
     for option, most, what in (
         ("min_p_picks", p, "P picks"),
         ("min_s_picks", s, "S picks"),
+        ("min_p_and_s_picks", len(with_p & with_s), "stations with both"),
         ("min_picks", p + s, "picks"),
     ):
         if most < minima[option]:

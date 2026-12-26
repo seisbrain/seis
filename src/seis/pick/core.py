@@ -16,7 +16,7 @@ from seis.citations._bib import OBSPY
 from seis.core import _lanes, _warn
 from seis.core import tables as T
 from seis.core._checks import not_negative
-from seis.core._params import Defaults, compiled_names, refuse_unused
+from seis.core._params import Defaults, refuse_unused
 from seis.core.select import check_picks
 from seis.core.times import to_datetime64
 from seis.pick import _catalog as C
@@ -178,7 +178,6 @@ def _characteristic(waveforms, method: str, **given):
 
 
 @cite("allen1978", "withers1998", *OBSPY)
-@compiled_names(on="trigger_threshold", off="detrigger_threshold")
 def trigger(
     waveforms,
     *,
@@ -206,7 +205,8 @@ def trigger(
         shorter one.
     trigger_threshold, detrigger_threshold : float, default 3.5 and 1.5
         A trigger begins where the function reaches the first, and ends before it
-        falls below the second. Both must be above 0.
+        falls below the second. Both must be above 0, and the first at most
+        ``lta / sta`` (in samples), the largest value that the function can have.
     max_length : float, default inf
         Longest trigger (s). A longer one ends there, and another can begin.
     phases : dict, default {"Z": "P"}
@@ -232,14 +232,7 @@ def trigger(
     picks = pick.refine(band, picks)  # the picks of a trigger come late
     ```
     """
-    return _trigger(**locals())
-
-
-def _trigger(
-    method: str, *, trigger_threshold, detrigger_threshold, **given
-) -> pd.DataFrame:
-    given |= {"on": trigger_threshold, "off": detrigger_threshold}
-    lanes, r, hints = _picked(_pick.trigger, method=method, **given)
+    lanes, r, hints = _picked(_pick.trigger, **locals())
     return _table(
         method,
         lanes,
@@ -429,7 +422,6 @@ def _stations(lanes: _lanes.Lanes) -> tuple[list[list[int]], list[str]]:
 
 
 @cite("leonard1999", "akazawa2004", *OBSPY)
-@compiled_names(freqmin="frequency_min", freqmax="frequency_max")
 def ar_aic(
     waveforms,
     *,
@@ -489,8 +481,7 @@ def ar_aic(
     return _ar_aic(**locals())
 
 
-def _ar_aic(waveforms, frequency_min, frequency_max, **params) -> pd.DataFrame:
-    params |= {"freqmin": frequency_min, "freqmax": frequency_max}
+def _ar_aic(waveforms, **params) -> pd.DataFrame:
     lanes = _lanes.given_lanes(waveforms)
     found, skipped = _stations(lanes)
     _warn.warn_events(

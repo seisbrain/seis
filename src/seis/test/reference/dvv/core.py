@@ -80,19 +80,16 @@ def segments(n, sampling_rate, start_lag, lag_window, side) -> np.ndarray:
     return np.array(rows, dtype=np.int64)
 
 
-#: What the driver, as the binding, calls two of seis's options.
-_BAND = {"frequency_min": "freqmin", "frequency_max": "freqmax"}
-
-
 def _params(
     method: str, n, sampling_rate, start_lag, params
 ) -> tuple[dict, np.ndarray]:
-    given = {_BAND.get(name, name): value for name, value in params.items()}
-    p: dict = {**DEFAULTS[method], **given}
+    if unknown := sorted({*params} - {*DEFAULTS[method]}):
+        raise TypeError(f"{method} takes no option {', '.join(unknown)}")
+    p: dict = {**DEFAULTS[method], **params}
     lo, hi = (float(v) for v in p.pop("lag_window"))
     seg = segments(n, sampling_rate, start_lag, (lo, hi), p["side"])
     lag = start_lag + np.arange(n) / sampling_rate
-    p["min_lag"], p["max_lag"] = lo, hi
+    p["lag_min"], p["lag_max"] = lo, hi
     p["sampling_rate"] = sampling_rate
     if method in ("mwcs", "wcc") and p["window_step"] is None:
         p["window_step"] = (
@@ -104,7 +101,7 @@ def _params(
         p["max_shift"] = max(math.ceil(p["max_dvv"] * t_max * sampling_rate), 1)
     if method == "stretching" and p["n_stretch"] is None:
         # seis's default grid (seis_dvv::stretching::grid_points).
-        half = max(math.ceil(4 * p["max_dvv"] * p["freqmax"] * t_max), 1)
+        half = max(math.ceil(4 * p["max_dvv"] * p["frequency_max"] * t_max), 1)
         p["n_stretch"] = 2 * half + 1
     return p, seg
 
@@ -115,10 +112,11 @@ def run(jobs, *, repeat: int = 0) -> list[dict]:
 
     Each job is a dict of ``method`` (``"stretching"``, ``"mwcs"``,
     ``"wcc"`` or ``"dtw"``), ``reference`` (1-D), ``current`` (2-D, one trace
-    per row), ``sampling_rate``, ``start_lag`` and ``params`` (seis's
-    keywords of the method). Returns one dict of 2-D arrays (current traces x
-    values) per job, in seis's units: ``dvv`` and ``dvv_error`` (fractions)
-    and the method's others (see ``seisdvv.jl``); with ``repeat``, also
+    per row), ``sampling_rate``, ``start_lag`` and ``params`` (the options
+    of the method in seis's binding, with ``lag_window``). Returns one dict of 2-D
+    arrays (current traces x values) per job, in seis's units: ``dvv`` and
+    ``dvv_error`` (fractions) and the method's others (see ``seisdvv.jl``); with
+    ``repeat``, also
     ``elapsed``, the mean wall time (s) of ``repeat`` full runs after a run
     on the first current trace that compiles the code.
     """

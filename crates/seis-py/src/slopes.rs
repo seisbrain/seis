@@ -12,23 +12,23 @@ use crate::common::{Addresses, Columns, array_arg, count, detach, functions, val
 /// ``samples`` with these parameters: to check before samples are read.
 #[pyfunction]
 #[pyo3(signature = (
-    channels, samples, min_slope, max_slope, *, channel_step, sample_step, window_channels,
+    channels, samples, slope_min, slope_max, *, channel_step, sample_step, window_channels,
     window_samples,
 ))]
 #[allow(clippy::too_many_arguments)]
 fn check_params(
     channels: usize,
     samples: usize,
-    min_slope: f64,
-    max_slope: f64,
+    slope_min: f64,
+    slope_max: f64,
     channel_step: f64,
     sample_step: f64,
     window_channels: i64,
     window_samples: i64,
 ) -> PyResult<()> {
     let params = Params {
-        min_slope,
-        max_slope,
+        slope_min,
+        slope_max,
         channel_step,
         sample_step,
         window_channels: count("window_channels", window_channels)?,
@@ -39,22 +39,22 @@ fn check_params(
 
 /// The local slopes of ``data`` (float64, a row per channel, any strides,
 /// borrowed), sampled every ``sample_step`` (s) at channels ``channel_step``
-/// (m) apart, between ``min_slope`` and ``max_slope`` (s/m), over windows of
+/// (m) apart, between ``slope_min`` and ``slope_max`` (s/m), over windows of
 /// ``window_channels`` and ``window_samples``. Returns a dict of ``slope``
 /// (s/m) and ``semblance`` in the shape of ``data``, NaN where there is
 /// nothing to measure; with ``_debug_input_addresses``, also
 /// ``_input_addresses``, the data address Rust read.
 #[pyfunction]
 #[pyo3(signature = (
-    data, min_slope, max_slope, *, channel_step, sample_step, window_channels, window_samples,
+    data, slope_min, slope_max, *, channel_step, sample_step, window_channels, window_samples,
     _debug_input_addresses=false,
 ))]
 #[allow(clippy::too_many_arguments)]
 fn local_slopes<'py>(
     py: Python<'py>,
     data: &Bound<'py, PyAny>,
-    min_slope: f64,
-    max_slope: f64,
+    slope_min: f64,
+    slope_max: f64,
     channel_step: f64,
     sample_step: f64,
     window_channels: i64,
@@ -62,8 +62,8 @@ fn local_slopes<'py>(
     _debug_input_addresses: bool,
 ) -> PyResult<Bound<'py, PyDict>> {
     let params = Params {
-        min_slope,
-        max_slope,
+        slope_min,
+        slope_max,
         channel_step,
         sample_step,
         window_channels: count("window_channels", window_channels)?,

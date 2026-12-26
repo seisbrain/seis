@@ -301,7 +301,7 @@ fn whole_space_errors(
 /// response, band limited, which checks the signs, the units (m per N·m
 /// and per N), the band limit and the time of the zero-phase samples. The
 /// default band reaches half the Nyquist frequency (4 samples per period
-/// at `max_frequency`), and nothing rings at the Nyquist frequency.
+/// at `frequency_max`), and nothing rings at the Nyquist frequency.
 ///
 /// Tolerance 2 % of each trace's peak (1.5 % at most), with the automatic
 /// wavenumber step and the default band. QSEIS approximates in ways that
@@ -332,7 +332,7 @@ fn whole_space_basis() {
 }
 
 /// A band far below the sampling rate (10 samples per period at
-/// `max_frequency`) in a window 6 periods long: padded to
+/// `frequency_max`) in a window 6 periods long: padded to
 /// `MIN_WINDOW_PERIODS`, the damping undone after the band limit hardly
 /// weights the impulse, and every sample keeps within 2 % of each trace's
 /// peak (1.68 % at most; 1.62 % with 1024 periods, 6.2 % unpadded) even
@@ -343,7 +343,7 @@ fn narrow_bands_in_short_windows_keep_their_shape() {
     for supp_factor in [0.1, 0.01] {
         let params = Params {
             isurf: 1,
-            max_frequency: Some(fmax),
+            frequency_max: Some(fmax),
             supp_factor,
             ..Params::default()
         };
@@ -451,7 +451,7 @@ fn distances_in_any_order() {
             swapped.data.slice(ndarray::s![.., .., 1 - i, .., ..])
         );
     }
-    assert_eq!(sorted.max_frequency, 0.25 / SAMPLING.dt);
+    assert_eq!(sorted.frequency_max, 0.25 / SAMPLING.dt);
     assert_eq!(sorted.dt, SAMPLING.dt);
 }
 
@@ -596,14 +596,14 @@ fn invalid_parameters() {
         ),
         (
             Params {
-                max_frequency: Some(0.0),
+                frequency_max: Some(0.0),
                 ..Params::default()
             },
-            "max_frequency: must be finite and positive",
+            "frequency_max: must be finite and positive",
         ),
         (
             Params {
-                max_frequency: Some(1.0),
+                frequency_max: Some(1.0),
                 legacy_qseis: true,
                 ..Params::default()
             },
@@ -848,7 +848,7 @@ fn invalid_requests() {
         &Params {
             slw: [0.0, 0.0, 5e-4, 7e-4],
             sample_rate: Some(5000.0),
-            max_frequency: Some(0.5),
+            frequency_max: Some(0.5),
             ..p
         },
     );
@@ -1089,7 +1089,7 @@ fn narrow_bands_keep_the_static_displacement() {
             sample_rate: Some(40.0),
             ..params
         };
-        // (from 5 s before the origin, a lead of 1 / max_frequency)
+        // (from 5 s before the origin, a lead of 1 / frequency_max)
         let out = compute_from(
             -5.0,
             &model,
@@ -1106,7 +1106,7 @@ fn narrow_bands_keep_the_static_displacement() {
     for (fmax, supp) in [(2.5, 0.1), (0.5, 0.1), (0.25, 0.1), (0.25, 0.01)] {
         let band = run(
             Params {
-                max_frequency: Some(fmax),
+                frequency_max: Some(fmax),
                 supp_factor: supp,
                 ..Params::default()
             },
@@ -1228,7 +1228,7 @@ fn windows_must_hold_the_first_arrival() {
     assert!(err.contains("no wave arrives"), "{err}");
     assert!(run(0.0, 300, 5000.0).is_ok());
     // Starting after the P wave (1.67 s, 1.86 s), or less than a period of
-    // max_frequency (0.04 s) before it.
+    // frequency_max (0.04 s) before it.
     for (t_start, zr) in [(1.9, 5000.0), (1.9, 0.0), (1.65, 5000.0)] {
         let err = message(run(t_start, 300, zr).unwrap_err());
         assert!(err.contains("before its first P arrival"), "{err}");
@@ -1401,7 +1401,7 @@ fn far_and_large_requests() {
     assert!(message(err).contains("longer than the window"));
     for (fmax, want) in [(2.6, "half the Nyquist"), (1e-4, "one frequency step")] {
         let band = Params {
-            max_frequency: Some(fmax),
+            frequency_max: Some(fmax),
             ..p
         };
         let err = compute(&m, &[1e3], &[0.0], &[1e4], &[0], SAMPLING, &band).unwrap_err();
@@ -1473,7 +1473,7 @@ fn a_start_per_trace() {
     assert!(message(err).contains("finite"));
 }
 
-/// A trace starting a period of `max_frequency` before its first P arrival
+/// A trace starting a period of `frequency_max` before its first P arrival
 /// keeps the step within 1.5 % (moment tensors in the whole space, where
 /// the forces' statics are off by the periodic sources); a shorter lead is
 /// refused, as the running sum would lose what rings before the window
@@ -1483,7 +1483,7 @@ fn leads_of_a_period_keep_the_step() {
     let fmax = 5.0;
     let params = Params {
         isurf: 1,
-        max_frequency: Some(fmax),
+        frequency_max: Some(fmax),
         ..Params::default()
     };
     let (dt, n) = (0.05, 400);
@@ -1522,7 +1522,7 @@ fn leads_of_a_period_keep_the_step() {
     }
     let err = message(run(0.9 / fmax).unwrap_err());
     assert!(
-        err.contains("less than 1 / max_frequency (0.200 s)"),
+        err.contains("less than 1 / frequency_max (0.200 s)"),
         "{err}"
     );
 }
@@ -1688,7 +1688,7 @@ fn long_windows_converge() {
     let fmax = 1.0;
     let params = Params {
         isurf: 1,
-        max_frequency: Some(fmax),
+        frequency_max: Some(fmax),
         ..Params::default()
     };
     for n in [61, 301, 1401] {

@@ -56,7 +56,7 @@ named!(CorrectionName, DistanceCorrection, CORRECTIONS);
 
 settings! { SpectraParams {
     taper_halfwidth, "spectral_smooth_width_decades" => smooth_width,
-    "freqmin" => freq_min, "freqmax" => freq_max, "quantity" => motion as MotionName,
+    frequency_min, frequency_max, "quantity" => motion as MotionName,
 } }
 
 settings! { FitParams {

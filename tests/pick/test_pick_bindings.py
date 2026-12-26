@@ -119,10 +119,19 @@ def test_strided_inputs_are_copied_and_give_the_same_results():
         (lambda: _pick.filterpicker([X], R, period_ratio=-1), "period_ratio"),
         (lambda: _pick.filterpicker([X], R, period_ratio=1), "period_ratio"),
         (lambda: _pick.filterpicker([X], R, up_window=-1.0), "up_window"),
-        (lambda: _pick.trigger([X], R, "classic", on=1.0, off=2.0), "off"),
+        (
+            lambda: _pick.trigger([X], R, "classic", detrigger_threshold=9.0),
+            "detrigger_threshold: must not exceed trigger_threshold",
+        ),
         (lambda: _pick.trigger([X], R, "classic", max_length=-1.0), "max_length"),
-        (lambda: _pick.trigger([X], R, "classic", on=np.nan), "on: must be finite"),
-        (lambda: _pick.trigger([X], R, "classic", on="x"), "on: expected"),
+        (
+            lambda: _pick.trigger([X], R, "classic", trigger_threshold=np.nan),
+            "trigger_threshold: must be finite",
+        ),
+        (
+            lambda: _pick.trigger([X], R, "classic", trigger_threshold="x"),
+            "trigger_threshold: expected",
+        ),
         (lambda: _pick.trigger([X], R, "filterpicker"), "unknown method"),
         (lambda: _pick.polarity([X], R, R, R, method="z"), "method"),
         (lambda: _pick.baer([X], R, min_up=np.inf), "min_up"),
@@ -130,7 +139,7 @@ def test_strided_inputs_are_copied_and_give_the_same_results():
         (lambda: _pick.ar_aic([Z], [N, N], [E], R), "n has 2"),
         (lambda: _pick.ar_aic([Z], [N], [], R), "e has 0"),
         (lambda: _pick.ar_aic([Z], [N[:10]], [E], R), "length"),
-        (lambda: _pick.ar_aic([Z], [N], [E], R, freqmax=80.0), "freqmax"),
+        (lambda: _pick.ar_aic([Z], [N], [E], R, frequency_max=80.0), "frequency_max"),
         (lambda: _pick.refine([X], R, np.array([1]), np.array([5])), "trace 1"),
         (lambda: _pick.refine([X], R, np.array([0, 0]), np.array([5])), "index"),
         (
@@ -196,7 +205,7 @@ def test_fuzz_characteristic_and_trigger(data, rate, method, a, b, stack):
     if out is not None and not stack:
         assert [len(c) for c in out] == [len(d) for d in data]
     on, off = (b, a) if a is not None and b is not None else (1.0, 0.5)
-    kw |= dict(on=on, off=off, max_length=a)
+    kw |= dict(trigger_threshold=on, detrigger_threshold=off, max_length=a)
     trig = check(lambda: _pick.trigger(data, r, method, **kw))
     if trig is not None:
         assert ((trig["on"] <= trig["off"]) & (trig["on"] >= 0)).all()
@@ -249,7 +258,7 @@ def test_fuzz_baer(data, rate, a, b, thr1, thr2):
     st.booleans(),
     st.floats(0.0, 60.0),
 )
-def test_fuzz_ar_aic(v, rate, a, b, order, legacy, freqmax):
+def test_fuzz_ar_aic(v, rate, a, b, order, legacy, frequency_max):
     z = np.array(v, dtype=np.float64)
     n, e = z[::-1].copy(), np.roll(z, 3)
     check(
@@ -266,7 +275,7 @@ def test_fuzz_ar_aic(v, rate, a, b, order, legacy, freqmax):
             s_window=b,
             p_order=order,
             s_order=order,
-            freqmax=freqmax,
+            frequency_max=frequency_max,
             legacy=legacy,
         )
     )
@@ -295,7 +304,7 @@ xs = [onset_signal(s, n=8000, at=3000 + 100 * s) for s in range(12)]
 r = np.full(12, 100.0)
 out = [p.characteristic(xs, r, m) for m in p.METHODS]
 out.append(p.trigger(xs, r, "recursive"))
-out.append(p.trigger(xs, r, "classic", on=2.0, off=1.0))
+out.append(p.trigger(xs, r, "classic", trigger_threshold=2.0, detrigger_threshold=1.0))
 out.append(p.filterpicker(xs, r, characteristic=True))
 out.append(p.baer(xs, r))
 comps = [three_component(s, n=4000, p=1500, s=2500) for s in range(6)]

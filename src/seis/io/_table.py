@@ -16,8 +16,9 @@ The columns of each kind:
   ``elevation`` (m), optionally ``location``, ``channel`` and ``depth``
   (m, burial depth): a channel table
   (`seis.core.stations.channel_table()`).
-- events: a table of picks if there is a column ``station``, else of events, with
-  the columns that `seis.core.to_tables()` takes. They are only read.
+- events: a table of picks if there is a column ``station`` or ``phase_hint``, else
+  of events, with the columns that `seis.core.to_tables()` takes. They are only
+  read.
 - differential times: ``event_id_1``, ``event_id_2``, ``network``,
   ``station``, ``phase``, ``dt`` (s), for HypoDD ``weight`` and ``kind``,
   optionally ``location``, ``channel``, ``cc`` and

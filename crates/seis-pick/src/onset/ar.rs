@@ -27,8 +27,8 @@ use crate::util::{unit_scale, window_sums};
 #[derive(Clone, Debug, PartialEq)]
 pub struct ArParams {
     /// ``f1``, ``f2``: band-pass corners (Hz).
-    pub freqmin: f64,
-    pub freqmax: f64,
+    pub frequency_min: f64,
+    pub frequency_max: f64,
     /// ``p_lta``, ``p_sta``: STA/LTA windows of the P search.
     pub p_lta: f64,
     pub p_sta: f64,
@@ -50,8 +50,8 @@ impl Default for ArParams {
     /// the coefficients of S (8 there).
     fn default() -> Self {
         Self {
-            freqmin: 1.0,
-            freqmax: 15.0,
+            frequency_min: 1.0,
+            frequency_max: 15.0,
             p_lta: 1.0,
             p_sta: 0.1,
             s_lta: 4.0,
@@ -320,13 +320,14 @@ pub fn ar_aic(
     check_finite("z", z)?;
     check_finite("n", n)?;
     check_finite("e", e)?;
-    let freqmin = positive("freqmin", p.freqmin)?;
-    let freqmax = positive("freqmax", p.freqmax)?;
-    if !(freqmin < freqmax && freqmax < rate / 2.0) {
+    let frequency_min = positive("frequency_min", p.frequency_min)?;
+    let frequency_max = positive("frequency_max", p.frequency_max)?;
+    if !(frequency_min < frequency_max && frequency_max < rate / 2.0) {
         return Err(PickError::param(
-            "freqmax",
+            "frequency_max",
             format!(
-                "must be above freqmin ({freqmin}) and below the Nyquist frequency ({} Hz), got {freqmax}",
+                "must be above frequency_min ({frequency_min}) and below the Nyquist \
+                 frequency ({} Hz), got {frequency_max}",
                 rate / 2.0
             ),
         ));
@@ -360,10 +361,10 @@ pub fn ar_aic(
     scale(&mut [&mut h1, &mut h2], legacy);
     let tsa = 1.0 / rate;
     let mut buff1 = tr.clone();
-    bandpass(&mut buff1, tsa, freqmin, freqmax);
+    bandpass(&mut buff1, tsa, frequency_min, frequency_max);
     let buff4 = buff1.clone();
-    bandpass(&mut h1, tsa, freqmin, freqmax);
-    bandpass(&mut h2, tsa, freqmin, freqmax);
+    bandpass(&mut h1, tsa, frequency_min, frequency_max);
+    bandpass(&mut h2, tsa, frequency_min, frequency_max);
     let mut hmax = 0.0;
     out.s_component = 0;
     for i in 0..ndat {
@@ -585,15 +586,15 @@ mod tests {
         assert!(ar_aic(&x, &bad, &x, 100.0, &p).is_err());
         for q in [
             ArParams {
-                freqmax: 60.0,
+                frequency_max: 60.0,
                 ..p.clone()
             },
             ArParams {
-                freqmin: 30.0,
+                frequency_min: 30.0,
                 ..p.clone()
             },
             ArParams {
-                freqmin: -1.0,
+                frequency_min: -1.0,
                 ..p.clone()
             },
             ArParams {

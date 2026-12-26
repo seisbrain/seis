@@ -128,7 +128,8 @@ impl Params {
         let [first, last] = self.time_shift;
         if !(first.is_finite() && last.is_finite()) || last < first {
             return Err(IsolaError::invalid(format!(
-                "time_shift: must be finite and in order, got ({first}, {last})"
+                "time_shift_min and time_shift_max: must be finite and in order, got {first} \
+                 and {last}"
             )));
         }
         Ok(())
@@ -144,9 +145,9 @@ pub struct Inputs<'a> {
     /// (station, component) weights, zero for unused components.
     pub weights: ArrayView2<'a, f64>,
     /// Per station (Hz).
-    pub freq_min: ArrayView1<'a, f64>,
+    pub frequency_min: ArrayView1<'a, f64>,
     /// Per station (Hz).
-    pub freq_max: ArrayView1<'a, f64>,
+    pub frequency_max: ArrayView1<'a, f64>,
     /// (station, component, time): noise before the event for
     /// `Kind::Noise`.
     pub noise: Option<ArrayView3<'a, f64>>,
@@ -382,7 +383,7 @@ fn time_shifts(p: &Params, dt: f64, n: usize) -> Result<Vec<i64>> {
     let [lo, hi] = p.time_shift.map(|t| (t / dt).round());
     if lo.abs() >= n as f64 || hi.abs() >= n as f64 {
         return Err(IsolaError::invalid(format!(
-            "time_shift: must be shorter than the records ({} s)",
+            "time_shift_min and time_shift_max: must be shorter than the records ({} s)",
             n as f64 * dt
         )));
     }
@@ -418,7 +419,10 @@ fn check_inputs(inp: &Inputs<'_>, p: &Params) -> Result<(usize, usize)> {
             "weights must be finite and non-negative",
         ));
     }
-    for (name, a) in [("freqmin", &inp.freq_min), ("freqmax", &inp.freq_max)] {
+    for (name, a) in [
+        ("frequency_min", &inp.frequency_min),
+        ("frequency_max", &inp.frequency_max),
+    ] {
         if a.len() != ns {
             return Err(IsolaError::invalid(format!(
                 "{name} must have one value per station ({ns}), not {}",
@@ -471,8 +475,9 @@ pub fn run(inp: &Inputs<'_>, source: &mut dyn Elementary, p: &Params) -> Result<
             p.n_bootstrap
         )));
     }
-    let filters: Vec<Option<Filter>> = (0..ns)
-        .map(|s| station_filter(inp.freq_min[s], inp.freq_max[s], inp.sampling_rate, n))
+    let bands = inp.frequency_min.iter().zip(inp.frequency_max);
+    let filters: Vec<Option<Filter>> = bands
+        .map(|(&low, &high)| station_filter(low, high, inp.sampling_rate, n))
         .collect::<Result<_>>()?;
     let weights: Vec<[f64; 3]> = (0..ns)
         .map(|s| std::array::from_fn(|c| inp.weights[[s, c]]))

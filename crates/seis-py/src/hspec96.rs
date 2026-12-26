@@ -54,7 +54,7 @@ impl Setting for BoundaryName {
 }
 
 settings! { Params {
-    alp, xleng, xfac, max_frequency, causal_q, reference_frequency,
+    alp, xleng, xfac, frequency_max, causal_q, reference_frequency,
     top_boundary as BoundaryName, bottom_boundary as BoundaryName, lead, vred,
 } }
 
@@ -92,7 +92,7 @@ fn column<'py>(
 /// The step-response basis of a layered model. Returns a dict of ``data``
 /// (source depth, receiver depth, distance, component, time), ``t0``
 /// (source depth, receiver depth, distance), ``static`` (as ``data``
-/// without time), and the floats ``dt``, ``max_frequency``, ``xleng`` and ``alpha`` and
+/// without time), and the floats ``dt``, ``frequency_max``, ``xleng`` and ``alpha`` and
 /// the int ``nfft``. ``legacy`` reproduces hprep96, hspec96 and hpulse96.
 #[pyfunction(name = "compute")]
 #[pyo3(signature = (
@@ -181,7 +181,7 @@ fn compute_py<'py>(
         .put_array("t0", t0)?
         .put_array("static", static_)?
         .put_value("dt", dt)?
-        .put_value("max_frequency", out.max_frequency)?
+        .put_value("frequency_max", out.frequency_max)?
         .put_value("xleng", out.xleng)?
         .put_value("nfft", out.nfft)?
         .put_value("alpha", out.alpha)?;

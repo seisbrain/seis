@@ -47,11 +47,11 @@ impl Setting for SideName {
 }
 
 settings! { stretching::Params {
-    lag_window, side as SideName, max_dvv, n_stretch, freqmin, freqmax,
+    lag_window, side as SideName, max_dvv, n_stretch, frequency_min, frequency_max,
 } }
 
 settings! { mwcs::Params {
-    lag_window, side as SideName, window_length, window_step, freqmin, freqmax,
+    lag_window, side as SideName, window_length, window_step, frequency_min, frequency_max,
     smoothing_half_window, min_coherence, max_delay_error, max_dvv, fit_intercept,
 } }
 

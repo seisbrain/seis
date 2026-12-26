@@ -371,6 +371,8 @@ class TestAssociate:
             ({"min_p_picks": 17}, 0),
             ({"min_s_picks": 16}, n),
             ({"min_s_picks": 17}, 0),
+            ({"min_p_and_s_picks": 16}, n),
+            ({"min_p_and_s_picks": 17}, 0),
             ({"settings": {"time_before": 30.0, "tolerance": 1.5}}, n),
             ({"settings": {"min_interevent_time": 1e5}}, 1),
         ):

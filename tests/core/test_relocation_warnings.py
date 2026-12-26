@@ -34,14 +34,16 @@ def cc_times(dataset):
 
 
 def run(program, dataset, dt, catalog=None, **kw):
-    """The relocated catalog, and the warnings by class."""
+    """The relocated catalog, and the warnings by class (one of each)."""
     catalog = dataset.catalog if catalog is None else catalog
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         out = program.relocate(
             catalog, dataset.inventory, dataset.model, differential_times=dt, **kw
         ).catalog
-    return out, {w.category: str(w.message) for w in caught}
+    told = {w.category: str(w.message) for w in caught}
+    assert len(told) == len(caught)
+    return out, told
 
 
 def schedule(cc: float, ct: float) -> pd.DataFrame:
@@ -67,8 +69,8 @@ class TestUnlinkedGroups:
         out, told = run(hdd, dataset, dt, schedule=schedule(cc=1, ct=0))
         assert out.origins.query("preferred")["cluster"].nunique() == 1
         message = told[sw.PoorFitWarning]
-        assert message.startswith("1 cluster(s) with groups of events")
-        assert message.endswith("1 (groups of 7, 5 events)")
+        assert message.startswith("5 event(s) that no differential time links")
+        assert message.endswith(": " + ", ".join(dataset.truth["event_id"][:5]))
         _, told = run(hdd, dataset, dt, schedule=schedule(cc=1, ct=1))
         assert sw.PoorFitWarning not in told
 
@@ -85,14 +87,42 @@ class TestUnlinkedGroups:
         depth = [o.origins.query("preferred")["depth"].to_numpy() for o in out]
         np.testing.assert_allclose(*depth, rtol=1e-12)  # (rounding)
 
-    def test_many_groups_are_counted_in_short(self, dataset, cc_times):
-        """Pairs of events: the message names five groups."""
+    def test_the_only_link_of_a_group_leaves(self):
+        """A pick 1 s early puts a shallow event above the surface at once, and it is
+        left out. The three events that it alone linked to the others are named; in a
+        run without it they are a cluster of their own."""
+        ds = examples.make_synthetic(
+            n_events=12, depth_min=300.0, depth_max=12000.0, seed=3
+        )
+        ids = list(ds.truth["event_id"])
+        link, hanging = ids[8], ids[:3]
+        dt = locate.catalog_differential_times(ds.catalog, max_separation=50e3)
+        side = (dt["event_id_2"] == link).astype(int) - (dt["event_id_1"] == link)
+        dt["dt"] += np.random.default_rng(0).normal(0, 0.01, len(dt))
+        dt["dt"] += side.where(dt["station"] == "S012", 0)
+        a, b = (dt[f"event_id_{k}"].isin(hanging) for k in (1, 2))
+        out, told = run(hdd, ds, dt[(a == b) | (side != 0)])
+        assert out.origins.query("preferred")["cluster"].nunique() == 1
+        gone = f"1 event(s) not relocated: {link} (relocated above the surface)"
+        assert told[sw.LocationFailedWarning].endswith(gone)
+        message = told[sw.PoorFitWarning]
+        assert message.startswith("3 event(s) that no differential time links")
+        assert message.endswith(": " + ", ".join(hanging))
+        out, told = run(hdd, ds, dt[(a == b) & (side == 0)])
+        assert out.origins.query("preferred")["cluster"].nunique() == 2
+        assert sw.PoorFitWarning not in told
+
+    def test_many_groups_have_one_warning(self, dataset, cc_times):
+        """Pairs of events: all but one pair hang loose."""
         rank = pd.Series(range(12), index=dataset.truth["event_id"])
         a, b = (cc_times[f"event_id_{k}"].map(rank) // 2 for k in (1, 2))
         kind = np.where(a == b, "cc", "ct")
         dt = cc_times.assign(kind=kind)
         _, told = run(hdd, dataset, dt, schedule=schedule(cc=1, ct=0))
-        assert "(groups of 2, 2, 2, 2, 2, ... events)" in told[sw.PoorFitWarning]
+        message = told[sw.PoorFitWarning]
+        assert message.startswith("10 event(s)")
+        named = rank[message.rsplit(": ", 1)[1].split(", ")]  # (five whole pairs)
+        assert (named // 2).value_counts().tolist() == [2] * 5
 
     def test_groups_kept_apart_are_quiet(self, dataset, apart, cc_times):
         for dt, clusters in ((cc_times, 1), (apart, 2)):

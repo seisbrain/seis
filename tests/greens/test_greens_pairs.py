@@ -293,7 +293,6 @@ def test_what_hspec96_refuses(hspec):
 
 
 def test_a_refusal_says_the_name_of_the_option():
-    """``frequency_max``, for which hspec96 has another one."""
     with pytest.raises(GreensStoreError, match="lower frequency_max") as e:
         synthetic.compute_for_pairs(
             MODEL,

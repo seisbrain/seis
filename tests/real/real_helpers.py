@@ -17,7 +17,7 @@ FAST = {
     "SAnum": 200,
     "search_radius": 15_000.0,
     "horizontal_spacing": 2_500.0,
-    "max_depth": 20_000.0,
+    "depth_max": 20_000.0,
 }
 
 #: A radius for the stations of `make_synthetic()`, some 20 km apart.

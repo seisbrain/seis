@@ -137,8 +137,8 @@ def solve(
     elementary,
     *,
     sampling_rate,
-    freqmin,
-    freqmax,
+    frequency_min,
+    frequency_max,
     weights=None,
     noise=None,
     n_points=None,
@@ -157,7 +157,7 @@ def solve(
         np.ones((ns, 3)) if weights is None else weights,
         *(
             np.full(ns, f) if np.ndim(f) == 0 else np.array(f)
-            for f in (freqmin, freqmax)
+            for f in (frequency_min, frequency_max)
         ),
         sampling_rate,
         n_points=n_points,

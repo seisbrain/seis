@@ -230,6 +230,29 @@ def test_origin_time_corrections_match_reference(dataset):
     assert [summary(e) for e in new] != [summary(e) for e in plain]
 
 
+@pytest.mark.parametrize(
+    ("start", "late", "moved"),
+    [
+        ("2029-12-31T23:59:59.9", 1.0, "2030-01-01"),
+        ("2030-01-01T00:00:00.1", -1.0, "2029-12-31"),
+    ],
+    ids=["day-32", "day-0"],
+)
+def test_an_origin_moved_into_another_month(dataset, start, late, moved):
+    """The original writes a day 32 or 0 of the old month there (PORTING.md,
+    deviation 24); the wrapper gives the date that seis gives."""
+    cat = to_catalog(dataset.catalog)
+    cat[0].preferred_origin().time = UTCDateTime(start)
+    first = to_tables(cat).events["event_id"][0]
+    dts = noisy_dts(dataset, 0.0)
+    side = (dts["event_id_1"] == first).astype(int) - (dts["event_id_2"] == first)
+    dts["dt"] += late * side
+    ds = dataclasses.replace(dataset, catalog=cat)
+    ref, new = run_both(ds, dts, {})
+    assert assert_same(ref, new, LOOSE) >= 8
+    assert str(ref[0].preferred_origin().time).startswith(moved)
+
+
 def test_correlation_cuts_match_reference(dataset):
     """The rows and pairs that the original's ``rmincut`` and ``rpsavgmin``
     cut, left out of the rewrite's table, and the rewrite's own ``rpsavgmin``,

@@ -129,8 +129,8 @@ def isola_run():
         ex.data,
         ex.elementary,
         dt=s["dt"],
-        freqmin=ex.stations["f1"].to_numpy(),
-        freqmax=ex.stations["f4"].to_numpy(),
+        frequency_min=ex.stations["f1"].to_numpy(),
+        frequency_max=ex.stations["f4"].to_numpy(),
         weights=weights(ex),
         mode=io.MODES[s["mode"]],
         shift_first=s["shift_first"],
@@ -147,8 +147,8 @@ def seis_run(ex, elementary, **kw):
         ex.data,
         elementary,
         sampling_rate=1.0 / dt,
-        freqmin=ex.stations["f1"].to_numpy(),
-        freqmax=ex.stations["f4"].to_numpy(),
+        frequency_min=ex.stations["f1"].to_numpy(),
+        frequency_max=ex.stations["f4"].to_numpy(),
         weights=weights(ex),
         mode=io.MODES[s["mode"]],
         time_shift=(s["shift_first"] * dt, s["shift_last"] * dt),
@@ -235,7 +235,7 @@ def test_synthetic_modes(mode, grid):
     rng = np.random.default_rng(9)
     data = synthetic_data(g, 2, m, shift=3)
     data = data + 0.05 * np.abs(data).max() * rng.standard_normal(data.shape)
-    band = dict(freqmin=0.02, freqmax=0.3)
+    band = dict(frequency_min=0.02, frequency_max=0.3)
     theirs = ref.invert(
         data,
         g,

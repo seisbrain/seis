@@ -50,14 +50,14 @@ impl Bytes<'_> {
         // Mostly consistent band controls; the others are cheap errors.
         let legacy_qseis = self.bool();
         let wavelet_duration = (legacy_qseis && self.bool()).then(|| self.f64(0.5, 10.0));
-        let max_frequency = (!legacy_qseis && self.bool()).then(|| self.f64(0.0, 5.0));
+        let frequency_max = (!legacy_qseis && self.bool()).then(|| self.f64(0.0, 5.0));
         Params {
             sw_algorithm: self.below(6),
             slw: window,
             sample_rate: self.bool().then(|| self.f64(1.0, 4.0)),
             supp_factor: self.f64(0.0, 1.0),
             isurf: self.below(4),
-            max_frequency,
+            frequency_max,
             wavelet_duration,
             sw_flat_earth_transform: self.bool(),
             vp_res: self.f64(0.01, 0.2),

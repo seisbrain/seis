@@ -159,7 +159,8 @@ def read_events(path=None, file_format=None, *, text=None) -> EventTables:
 
     Events without an origin are kept. For an ObsPy catalog, convert the tables
     with `seis.core.to_catalog()`. A CSV or Parquet file is one table, of picks if
-    it has a column ``station``, else of events (`seis.core.to_tables()`).
+    it has a column ``station`` or ``phase_hint``, else of events
+    (`seis.core.to_tables()`).
 
     Parameters
     ----------

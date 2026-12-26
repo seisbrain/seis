@@ -23,9 +23,10 @@ R = REF.data[0]
 C = np.concatenate([patch.data for patch in CUR])
 
 #: Keywords of a valid call of each method.
+BAND = dict(frequency_min=0.5, frequency_max=2.0)
 PARAMS = {
-    "stretching": dict(lag_window=(10.0, 60.0), freqmin=0.5, freqmax=2.0),
-    "mwcs": dict(lag_window=(10.0, 60.0), window_length=10.0, freqmin=0.5, freqmax=2.0),
+    "stretching": dict(lag_window=(10.0, 60.0), **BAND),
+    "mwcs": dict(lag_window=(10.0, 60.0), window_length=10.0, **BAND),
     "wcc": dict(lag_window=(10.0, 60.0), window_length=10.0, max_dvv=0.006),
     "dtw": dict(lag_window=(10.0, 60.0), max_dvv=0.02),
 }
@@ -109,14 +110,16 @@ def test_binding_errors():
         _dvv.check_params("dtw", lag_window=(1.0, 2.0), side="left")
     with pytest.raises(ValueError, match="side: expected a str"):
         _dvv.check_params("dtw", lag_window=(1.0, 2.0), side=1)
-    with pytest.raises(ValueError, match="lag_window is required"):
+    with pytest.raises(ValueError, match="lag_min and lag_max are required"):
         _dvv.check_params("wcc", window_length=1.0)
-    with pytest.raises(ValueError, match="freqmin and freqmax are required"):
+    with pytest.raises(
+        ValueError, match="frequency_min and frequency_max are required"
+    ):
         _dvv.check_params("stretching", lag_window=(1.0, 2.0))
     with pytest.raises(ValueError, match="max_dvv: must be given"):
         _dvv.check_params("wcc", lag_window=(1.0, 2.0), window_length=1.0)
     with pytest.raises(ValueError, match="window_length is required"):
-        _dvv.check_params("mwcs", lag_window=(1.0, 2.0), freqmin=1.0, freqmax=2.0)
+        _dvv.check_params("mwcs", lag_window=(1.0, 2.0), **BAND)
     for bad in (0.0, -0.1, np.nan):
         with pytest.raises(ValueError, match="max_dvv: must be positive"):
             _dvv.check_params("wcc", **{**PARAMS["wcc"], "max_dvv": bad})
@@ -139,7 +142,7 @@ def test_binding_errors():
     with pytest.raises(ValueError, match="non-finite"):
         _call("mwcs", reference=np.full_like(R, np.nan))
     with pytest.raises(ValueError, match="Nyquist"):
-        _call("mwcs", freqmax=11.0)
+        _call("mwcs", frequency_max=11.0)
     with pytest.raises(ValueError, match="largest shift"):
         _call("dtw", lag_window=(59.0, 60.0), max_dvv=0.5, b=1)
 
@@ -174,8 +177,8 @@ def calls(draw):
         }
         if method in ("stretching", "mwcs"):
             kw |= {
-                "freqmin": draw(st.floats(0.01, 5.0)),
-                "freqmax": draw(st.floats(0.01, 10.0)),
+                "frequency_min": draw(st.floats(0.01, 5.0)),
+                "frequency_max": draw(st.floats(0.01, 10.0)),
             }
         if method in ("mwcs", "wcc"):
             kw |= {"window_length": draw(st.floats(0.05, 2.0))}

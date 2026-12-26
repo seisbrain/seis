@@ -51,8 +51,8 @@ struct FilterPickerFunction {
 struct Trigger {
     sta: f64,
     lta: f64,
-    on: f64,
-    off: f64,
+    trigger_threshold: f64,
+    detrigger_threshold: f64,
     max_length: f64,
 }
 
@@ -80,12 +80,12 @@ settings! { FilterPickerParams {
 settings! { FilterPickerFunction {
     filter_window, long_window, trigger_threshold, period_ratio as PeriodRatio,
 } }
-settings! { Trigger { sta, lta, on, off, max_length } }
+settings! { Trigger { sta, lta, trigger_threshold, detrigger_threshold, max_length } }
 settings! { Baer {
     max_down, min_up, trigger_threshold, update_threshold, noise_length, amplitude_window,
 } }
 settings! { ArParams {
-    freqmin, freqmax, p_lta, p_sta, s_lta, s_sta, p_order, s_order, p_window, s_window,
+    frequency_min, frequency_max, p_lta, p_sta, s_lta, s_sta, p_order, s_order, p_window, s_window,
 } }
 settings! { Refine { pre, post } }
 settings! { PolarityParams {
@@ -217,12 +217,12 @@ fn filterpicker_function() -> FilterPickerFunction {
 
 /// The parameters of :func:`trigger`.
 fn trigger_defaults() -> Trigger {
-    let (sta, lta, on, off) = defaults::STA_LTA;
+    let (sta, lta, trigger_threshold, detrigger_threshold) = defaults::STA_LTA;
     Trigger {
         sta,
         lta,
-        on,
-        off,
+        trigger_threshold,
+        detrigger_threshold,
         max_length: f64::INFINITY,
     }
 }
@@ -330,23 +330,36 @@ fn with_addresses<'py>(
         .into_any())
 }
 
+/// Error if the ratio of the two averages can't reach the threshold at `rate` Hz:
+/// it is largest with all energy of the long window in the short one.
+fn reachable(p: &Trigger, rate: f64) -> Result<(), PickError> {
+    let long = samples("lta", p.lta, rate, 1)?;
+    let short = samples("sta", p.sta, rate, 1)?;
+    let most = long as f64 / short as f64;
+    if p.trigger_threshold > most {
+        let reason = format!(
+            "must be at most lta / sta = {most} ({long} / {short} samples), got {}",
+            p.trigger_threshold
+        );
+        return Err(PickError::InvalidParameter {
+            name: "trigger_threshold",
+            reason,
+        });
+    }
+    Ok(())
+}
+
 /// The triggers of the characteristic function `cf` sampled at `rate` Hz:
 /// `(on, off, strength)` with the samples of ObsPy's ``trigger_onset`` and
 /// the function's maximum from on to off.
-fn triggers_of(
-    cf: &[f64],
-    rate: f64,
-    on: f64,
-    off: f64,
-    max_length: f64,
-) -> Result<Vec<(i64, i64, f64)>, PickError> {
+fn triggers_of(cf: &[f64], rate: f64, p: &Trigger) -> Result<Vec<(i64, i64, f64)>, PickError> {
     let rate = seis_pick::error::rate(rate)?;
-    let max_len = if max_length == f64::INFINITY {
+    let max_len = if p.max_length == f64::INFINITY {
         None
     } else {
-        Some(samples("max_length", max_length, rate, 0)?)
+        Some(samples("max_length", p.max_length, rate, 0)?)
     };
-    let trig = seis_pick::trigger_onset(cf, on, off, max_len)?;
+    let trig = seis_pick::trigger_onset(cf, p.trigger_threshold, p.detrigger_threshold, max_len)?;
     Ok(trig
         .into_iter()
         .map(|t| {
@@ -385,11 +398,12 @@ fn trigger_columns<'py>(
 }
 
 /// Triggers of a characteristic function (``characteristic``'s methods but
-/// ``"filterpicker"``) by ObsPy's ``trigger_onset``: on where it reaches ``on``,
-/// off at the last sample before it drops below ``off``; ``max_length`` (s) cuts
-/// longer triggers. The parameters (``**params``) are those of
-/// ``TRIGGER_DEFAULTS``. Returns a dict of columns ``trace``, ``on``, ``off``
-/// (samples) and ``strength`` (the function's maximum from on to off).
+/// ``"filterpicker"``) by ObsPy's ``trigger_onset``: on where it reaches
+/// ``trigger_threshold``, off at the last sample before it drops below
+/// ``detrigger_threshold``; ``max_length`` (s) cuts longer triggers. The
+/// parameters (``**params``) are those of ``TRIGGER_DEFAULTS``. Returns a dict of
+/// columns ``trace``, ``on``, ``off`` (samples) and ``strength`` (the function's
+/// maximum from on to off).
 #[pyfunction]
 #[pyo3(signature = (traces, sampling_rate, method, *, _debug_input_addresses=false, **params))]
 fn trigger<'py>(
@@ -404,7 +418,7 @@ fn trigger<'py>(
     let mut p = trigger_defaults();
     apply(&mut p, params, "trigger")?;
     // (The functions are never negative, and 0 in zeros.)
-    positive("off", p.off).map_err(value_error)?;
+    positive("detrigger_threshold", p.detrigger_threshold).map_err(value_error)?;
     let m = of(p.sta, p.lta);
     let t = Traces::new(traces, sampling_rate, "traces")?;
     let mut a = Addresses::new(_debug_input_addresses);
@@ -413,7 +427,8 @@ fn trigger<'py>(
     let per_trace = detach(py, || {
         par_traces(data.len(), |i| {
             let cf = m.of(&data[i], rates[i])?;
-            triggers_of(&cf, rates[i], p.on, p.off, p.max_length)
+            reachable(&p, rates[i])?;
+            triggers_of(&cf, rates[i], &p)
         })
     })?
     .map_err(value_error)?;

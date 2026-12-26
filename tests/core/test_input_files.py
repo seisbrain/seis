@@ -235,7 +235,7 @@ CALLS = {
 
 
 #: What is new in every id and in every object that seis makes.
-NEW = r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|creation_time=[^)]*"
+NEW = r"[0-9a-f]{32}|creation_time=[^)]*"
 
 
 def tables_of(result) -> list:

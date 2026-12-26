@@ -174,8 +174,8 @@ where
 /// Defaults of the thresholds and windows of the pickers. Chosen for local
 /// earthquakes at about 100 Hz.
 pub mod defaults {
-    /// Classic and recursive STA/LTA: `(sta, lta, on, off)`, windows in
-    /// seconds.
+    /// Classic and recursive STA/LTA: `(sta, lta, trigger_threshold,
+    /// detrigger_threshold)`, windows in seconds.
     pub const STA_LTA: (f64, f64, f64, f64) = (0.5, 10.0, 3.5, 1.5);
     /// Baer-Kradolfer, ObsPy's tutorial at 100 Hz: `(max_down, min_up,
     /// trigger_threshold, update_threshold, noise_length,

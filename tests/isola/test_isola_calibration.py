@@ -93,8 +93,8 @@ def options(rate: float, **kw) -> dict:
     return (
         dict(
             sampling_rate=rate,
-            freqmin=0.0,
-            freqmax=np.inf,
+            frequency_min=0.0,
+            frequency_max=np.inf,
             motion="displacement",
             mode="full",
             time_shift=(-MAX_SHIFT / rate, MAX_SHIFT / rate),
@@ -168,7 +168,7 @@ def test_one_sigma_matches_the_errors(covariance):
 
 @pytest.mark.parametrize(
     ("band", "low", "high"),
-    [({}, 1.8, 2.6), ({"freqmin": 0.02, "freqmax": 0.08}, 1.5, 2.3)],
+    [({}, 1.8, 2.6), ({"frequency_min": 0.02, "frequency_max": 0.08}, 1.5, 2.3)],
 )
 def test_isola_residual_covariance_understates_the_errors(band, low, high):
     """ISOLA's untapered residual autocovariance (`legacy`; at
@@ -212,7 +212,7 @@ def test_band_passed_errors(rate, covariance, noise_windows, motion, low, high):
     the band spans fewer samples' worth of correlation in a tenth of the
     record, or on velocity records (integrated inside: white noise in
     velocity is red in displacement)."""
-    band = dict(freqmin=0.02, freqmax=0.08, motion=motion)
+    band = dict(frequency_min=0.02, frequency_max=0.08, motion=motion)
     within(error_ratios(rate, covariance, noise_windows, **band), low, high, high)
 
 

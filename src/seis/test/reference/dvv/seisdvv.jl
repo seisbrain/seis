@@ -34,7 +34,7 @@ ranges(seg) = [(seg[k, 1] + 1):(seg[k, 1] + seg[k, 2]) for k in 1:size(seg, 1)]
 function stretching_job(ref, cur, lag, seg, p)
     window = reduce(vcat, collect.(ranges(seg)))
     dvv, cc, cdp, eps, err, allC = SeisDvv.stretching(ref, cur, lag, window,
-        num(p, "freqmin"), num(p, "freqmax"); dvmin=-num(p, "max_dvv"),
+        num(p, "frequency_min"), num(p, "frequency_max"); dvmin=-num(p, "max_dvv"),
         dvmax=num(p, "max_dvv"), ntrial=int(p, "n_stretch"))
     return Dict("dvv" => dvv / 100, "dvv_error" => err / 100, "cc" => cc)
 end
@@ -46,12 +46,12 @@ function mwcs_job(ref, cur, lag, seg, p)
     t, d, e, c = Float64[], Float64[], Float64[], Float64[]
     for r in ranges(seg)
         rr = first(r):(last(r) + 1)
-        ta, dt, err, coh = SeisDvv.mwcs(ref[rr], cur[rr], num(p, "freqmin"),
-            num(p, "freqmax"), fs, lag[first(r)], num(p, "window_length"),
+        ta, dt, err, coh = SeisDvv.mwcs(ref[rr], cur[rr], num(p, "frequency_min"),
+            num(p, "frequency_max"), fs, lag[first(r)], num(p, "window_length"),
             num(p, "window_step"), int(p, "smoothing_half_window"))
         append!(t, ta); append!(d, dt); append!(e, err); append!(c, coh)
     end
-    lo, hi = num(p, "min_lag"), num(p, "max_lag")
+    lo, hi = num(p, "lag_min"), num(p, "lag_max")
     sides = Dict("causal" => "right", "acausal" => "left", "both" => "both")[p["side"]]
     m, em, a, ea, m0, em0 = SeisDvv.mwcs_dvv(t, d, e, c, "static", 0.0, 1.0, lo,
         hi - lo, sides; min_coh=0.0, max_err=1e300, max_dt=1e300)

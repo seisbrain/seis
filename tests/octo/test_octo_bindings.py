@@ -363,7 +363,7 @@ class TestAssociate:
             ),
             (
                 dict(depth_range=(1000, -1000)),
-                "min_depth, max_depth: must be finite with the lower limit first$",
+                "depth_min, depth_max: must be finite with the lower limit first$",
             ),
             (
                 dict(min_node_size=-1000.0),
@@ -401,9 +401,10 @@ class TestAssociate:
 
     def test_defaults(self):
         assert R.DEFAULTS["min_picks"] == 8
+        assert R.DEFAULTS["min_s_picks"] == R.DEFAULTS["min_p_and_s_picks"] == 0
         assert R.DEFAULTS["time_slicing"] == 1200.0
         # what no option or setting is
-        assert not {"legacy_pyocto", "min_p_and_s_picks"} & R.DEFAULTS.keys()
+        assert "legacy_pyocto" not in R.DEFAULTS
         # lengths in m (the crate's 10 and 1.5 km)
         assert R.DEFAULTS["min_node_size"] == 10000.0
         assert R.DEFAULTS["min_node_size_location"] == 1500.0

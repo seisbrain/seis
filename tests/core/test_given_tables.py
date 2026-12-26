@@ -380,6 +380,21 @@ def test_a_table_of_seis_or_of_hypodd(tmp_path):
         hypodd.io.write_events(events, io.BytesIO())
 
 
+def test_a_table_of_picks_without_station():
+    """The error names it, as no other table has a column `phase_hint`."""
+    picks = pd.concat([PICKS, PICKS])
+    other = picks.drop(columns="station")
+    message = f"picks: there is no column station; the columns are {[*other]}"
+    with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
+        core.to_tables(other)
+    with pytest.raises(ValueError, match=r"no column phase_hint; is it `phase`\?$"):
+        core.to_tables(other.rename(columns={"phase_hint": "phase"}))
+    # All columns with another name are named at once.
+    names = {"event_id": "id", "phase_hint": "phase", "time": "Time"}
+    with pytest.raises(ValueError, match=r"is it `id`, `phase`, `Time`\?$"):
+        core.to_tables(picks.rename(columns=names))
+
+
 def test_stations_whose_codes_are_integers():
     assert missing_stations(ROWS, ROWS) == []
     assert missing_stations(ROWS, ROWS[:1]) == ["XX.1002"]

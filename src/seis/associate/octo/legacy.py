@@ -14,13 +14,12 @@ from seis.associate._picks import Association
 from seis.associate.octo.core import SETTINGS, run
 from seis.citations import cite
 from seis.citations._bib import EIKONAL
-from seis.core._params import compiled_names, takes_settings
+from seis.core._params import takes_settings
 from seis.core.earth import ModelLike
 from seis.core.stations import StationsLike
 
 
 @cite("lomax2000", *EIKONAL)
-@compiled_names(min_depth="depth_min", max_depth="depth_max")
 @takes_settings(SETTINGS)
 def associate(
     picks: pd.DataFrame,
@@ -35,6 +34,7 @@ def associate(
     min_picks: int = 8,
     min_p_picks: int = 3,
     min_s_picks: int = 0,
+    min_p_and_s_picks: int = 0,
     max_residual: float = 1.5,
     settings: Mapping | None = None,
 ) -> Association:
@@ -55,6 +55,8 @@ def associate(
         Where events are searched (m).
     min_picks, min_p_picks, min_s_picks : int, default 8, 3 and 0
         The fewest picks of an event.
+    min_p_and_s_picks : int, default 0
+        The fewest stations with both a P and an S pick.
     max_residual : float, default 1.5
         How far (s) a pick may be from its predicted time.
     settings : dict, optional
@@ -78,6 +80,7 @@ def associate(
             min_picks=min_picks,
             min_p_picks=min_p_picks,
             min_s_picks=min_s_picks,
+            min_p_and_s_picks=min_p_and_s_picks,
             max_residual=max_residual,
             legacy_pyocto=True,
         )

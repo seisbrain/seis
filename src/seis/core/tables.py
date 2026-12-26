@@ -1095,9 +1095,9 @@ def to_tables(obj, *, read_picks: bool = True) -> EventTables:
     obj : path, Catalog, Event, EventTables, pandas.DataFrame or Mapping
         A file, read by `seis.io.read_events()`; an ObsPy catalog or event;
         `EventTables`, returned as they are; or tables of your own, which
-        `EventTables` checks. A DataFrame with a column ``station`` is one of
-        picks, and needs ``event_id``, ``station``, ``phase_hint`` and ``time``. Any
-        other is one of events, a row for each: ``time``, ``latitude``,
+        `EventTables` checks. A DataFrame with a column ``station`` or ``phase_hint``
+        is one of picks, and needs ``event_id``, ``station``, ``phase_hint`` and
+        ``time``. Any other is one of events, a row for each: ``time``, ``latitude``,
         ``longitude``, ``depth``, ``magnitude``, or some of them, and ``event_id``,
         without which they are numbered from ``"0"``. Several tables go by their
         names: ``{"events": obsplus.events_to_df(cat), "picks":
@@ -1145,9 +1145,11 @@ def to_tables(obj, *, read_picks: bool = True) -> EventTables:
 
 def _by_name(table: pd.DataFrame) -> dict[str, pd.DataFrame]:
     """A DataFrame that is a catalog by itself under the name of its table: picks
-    if it has a column ``station``, else events."""
-    require_columns(table, (), "picks", ("station",))
-    name = "picks" if "station" in table else "events"
+    if it has a column ``station`` or ``phase_hint``, else events."""
+    marks = ("station", "phase_hint")
+    name = "picks" if {*marks} & {*table} else "events"
+    if name == "events":  # (does one of them have another name?)
+        require_columns(table, (), "picks", marks)
     known = _known_columns(name)
     require_columns(table, _PICKS if name == "picks" else (), name, known)
     # (the user is told, also if seis made it)
@@ -1228,7 +1230,7 @@ def to_catalog(obj):
 
 
 def new_ids(program: str, kind: str, n: int) -> list[str]:
-    """``n`` new resource ids ``smi:local/seis/<program>/<kind>/<uuid>``."""
+    """``n`` new resource ids ``smi:local/seis/<program>/<kind>/<random digits>``."""
     return _objects.new_ids(f"{program}/{kind}", n)
 
 

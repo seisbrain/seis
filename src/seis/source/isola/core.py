@@ -16,7 +16,7 @@ from seis.citations import cite
 from seis.core import _lanes, _warn
 from seis.core import tables as T
 from seis.core._checks import in_order, not_negative, positive
-from seis.core._params import Defaults, check_settings, compiled_names, takes_settings
+from seis.core._params import Defaults, check_settings, takes_settings
 from seis.core._uncertainty import ONE_SIGMA
 from seis.core.earth import LayeredModel, ModelLike, model_for
 from seis.core.select import _located_origins
@@ -105,11 +105,6 @@ class MomentTensors(NamedTuple):
     "zahradnik2025isolababoo",
     "vackar2017",
     "kikuchi1991",
-)
-@compiled_names(
-    freqmin="frequency_min",
-    freqmax="frequency_max",
-    time_shift=("time_shift_min", "time_shift_max"),
 )
 @takes_settings(SETTINGS)
 def moment_tensors(

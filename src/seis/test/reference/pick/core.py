@@ -31,10 +31,11 @@ def characteristic(x, sampling_rate: float, method: str, **params) -> np.ndarray
     return func(x, sta, lta)
 
 
-def trigger(cf, on: float, off: float, max_length=None):
+def trigger(cf, trigger_threshold: float, detrigger_threshold: float, max_length=None):
     """ObsPy's ``trigger_onset`` (``max_length`` in samples)."""
     kw = {} if max_length is None else {"max_len": max_length}
-    return _trigger.trigger_onset(np.asarray(cf), on, off, **kw)
+    cf = np.asarray(cf)
+    return _trigger.trigger_onset(cf, trigger_threshold, detrigger_threshold, **kw)
 
 
 def baer(x, sampling_rate: float, **config):
@@ -54,16 +55,17 @@ def baer(x, sampling_rate: float, **config):
     )
 
 
-def ar_aic(z, n, e, sampling_rate: float, **config) -> tuple[float, float]:
-    """ObsPy's ``ar_pick``: P and S times (s from the first sample)."""
-    p = {**_pick.AR_AIC_DEFAULTS, **config}
+def ar_aic(z, n, e, sampling_rate: float) -> tuple[float, float]:
+    """ObsPy's ``ar_pick``, with seis's defaults: P and S times (s from the first
+    sample)."""
+    p = _pick.AR_AIC_DEFAULTS
     return _trigger.ar_pick(
         np.ascontiguousarray(z, dtype=np.float32),
         np.ascontiguousarray(n, dtype=np.float32),
         np.ascontiguousarray(e, dtype=np.float32),
         sampling_rate,
-        p["freqmin"],
-        p["freqmax"],
+        p["frequency_min"],
+        p["frequency_max"],
         p["p_lta"],
         p["p_sta"],
         p["s_lta"],

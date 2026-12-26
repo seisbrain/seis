@@ -525,7 +525,10 @@ def test_etas_fit():
     events = events[events["time"].between("1971-01-01", end)]
     columns = [epoch_seconds(events["time"])]
     columns += [events[x].to_numpy() for x in ("latitude", "longitude", "magnitude")]
-    window = {"start": float(epoch_seconds(start)), "end": float(epoch_seconds(end))}
+    window = {
+        "time_min": float(epoch_seconds(start)),
+        "time_max": float(epoch_seconds(end)),
+    }
     found = binding.fit_etas(*columns, 3.6, region.tolist(), as_original=True, **window)
     parameters = {name: (value, sd) for name, value, sd, *_ in found["parameters"]}
     for name, value in in_units_of_seis(reference, (end - start).days).items():

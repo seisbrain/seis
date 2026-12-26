@@ -480,9 +480,15 @@ def _add_origins(catalog: Catalog, result: pd.DataFrame, n_bootstrap: int) -> No
             continue
         if row.n_branch <= 1:
             continue  # not relocated
-        time = UTCDateTime(
-            int(row.year), int(row.month), int(row.day), int(row.hour), int(row.minute)
-        ) + float(row.second)
+        # The original can write a day 0 or 32 (PORTING.md, deviation 24), so the
+        # days are counted from the first of the month.
+        time = (
+            UTCDateTime(
+                int(row.year), int(row.month), 1, int(row.hour), int(row.minute)
+            )
+            + 86400 * (int(row.day) - 1)
+            + float(row.second)
+        )
         origin = make_origin(
             PROGRAM,
             time=time,

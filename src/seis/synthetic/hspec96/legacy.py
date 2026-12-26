@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 
-from seis.core._params import compiled_names, takes_settings
+from seis.core._params import takes_settings
 from seis.core.earth import ModelLike
 from seis.synthetic._store import Store
 from seis.synthetic.hspec96.core import SETTINGS, _compute
@@ -19,7 +19,6 @@ from seis.synthetic.hspec96.core import SETTINGS, _compute
 __all__ = ["compute"]
 
 
-@compiled_names(max_frequency="frequency_max")
 @takes_settings(SETTINGS)
 def compute(
     velocity_model: ModelLike,

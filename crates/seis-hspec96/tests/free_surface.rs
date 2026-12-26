@@ -160,7 +160,7 @@ fn a_level_vertical_force_matches_mindlin() {
     let band = |alp: f64| Params {
         alp,
         lead: Some(4.0),
-        max_frequency: Some(0.5),
+        frequency_max: Some(0.5),
         ..Params::default()
     };
     for (what, window, alp) in [

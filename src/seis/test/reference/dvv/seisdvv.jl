@@ -51,7 +51,7 @@ function mwcs_job(ref, cur, lag, seg, p)
             num(p, "window_step"), int(p, "smoothing_half_window"))
         append!(t, ta); append!(d, dt); append!(e, err); append!(c, coh)
     end
-    lo, hi = num(p, "min_lag"), num(p, "max_lag")
+    lo, hi = num(p, "lag_min"), num(p, "lag_max")
     sides = Dict("causal" => "right", "acausal" => "left", "both" => "both")[p["side"]]
     m, em, a, ea, m0, em0 = SeisDvv.mwcs_dvv(t, d, e, c, "static", 0.0, 1.0, lo,
         hi - lo, sides; min_coh=0.0, max_err=1e300, max_dt=1e300)

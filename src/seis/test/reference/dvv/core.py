@@ -89,7 +89,7 @@ def _params(
     lo, hi = (float(v) for v in p.pop("lag_window"))
     seg = segments(n, sampling_rate, start_lag, (lo, hi), p["side"])
     lag = start_lag + np.arange(n) / sampling_rate
-    p["min_lag"], p["max_lag"] = lo, hi
+    p["lag_min"], p["lag_max"] = lo, hi
     p["sampling_rate"] = sampling_rate
     if method in ("mwcs", "wcc") and p["window_step"] is None:
         p["window_step"] = (
@@ -112,10 +112,11 @@ def run(jobs, *, repeat: int = 0) -> list[dict]:
 
     Each job is a dict of ``method`` (``"stretching"``, ``"mwcs"``,
     ``"wcc"`` or ``"dtw"``), ``reference`` (1-D), ``current`` (2-D, one trace
-    per row), ``sampling_rate``, ``start_lag`` and ``params`` (seis's
-    keywords of the method). Returns one dict of 2-D arrays (current traces x
-    values) per job, in seis's units: ``dvv`` and ``dvv_error`` (fractions)
-    and the method's others (see ``seisdvv.jl``); with ``repeat``, also
+    per row), ``sampling_rate``, ``start_lag`` and ``params`` (the options
+    of the method in seis's binding, with ``lag_window``). Returns one dict of 2-D
+    arrays (current traces x values) per job, in seis's units: ``dvv`` and
+    ``dvv_error`` (fractions) and the method's others (see ``seisdvv.jl``); with
+    ``repeat``, also
     ``elapsed``, the mean wall time (s) of ``repeat`` full runs after a run
     on the first current trace that compiles the code.
     """

@@ -19,17 +19,17 @@ bp.show(bp.speedup_figure)
 print(bp.speedup_table())
 ```
 
-In the table, *original timed* says which time of the original is compared: *own run* is the compiled program run on its own (its start and file I/O included; for SeisDvv.jl, pySATSI and etas their calculation on data in memory), *Python call* a Python package's call (ObsPy, PyOcto, FilterPicker, SourceSpec). The speed-up of Octo and of the stress inversion is smaller on 16 threads than on one: PyOcto and pySATSI run in parallel there too, and gain more from it than seis does.
+In the table, *original timed* says which time of the original is compared: *own run* is the compiled program run on its own (its start and file I/O included; for SeisDvv.jl, pySATSI and etas their calculation on data in memory), *Python call* a Python package's call (ObsPy, PyOcto, FilterPicker, SourceSpec). On 16 threads the speed-up of the stress inversion is smaller than on one, and that of Octo about the same: pySATSI and PyOcto run in parallel there too.
 
 ## Where seis is slower
 
-seis is slower on 19 of the 132 inputs that are timed with both, on one thread, on 16 or on both. Most of them are small jobs: only STA/LTA of 100 traces and more takes longer than 0.1 s.
+seis is slower on 18 of the 132 inputs that are timed with both, on one thread, on 16 or on both. Most of them are small jobs: only STA/LTA of 100 traces and more takes longer than 0.1 s.
 
-- **Hypoinverse with 10 and 100 events:** 48 and 64 ms against 7 and 47 ms, nearly all of it for reading the catalog and the stations and making the located catalog, while from 1,000 events on seis is twice as fast.
-- **Getting TauP's models ready:** 22 ms for one model against 6 ms, as ObsPy loads a model that it ships ready-made and seis builds it from the model file, once per process.
-- **A single trace of 100,000 samples:** taper and merge, and on all threads also filter and integrate, by 0.1 to 0.9 ms. Each call has a fixed cost, about 0.5 ms of it for looking up how much memory is free. One trace has nothing to share among threads.
-- **Phase velocities of surface waves on one thread:** by 0.15 to 0.35 ms, as seis computes the group velocities too and about 0.85 ms of its call is Python around the calculation.
-- **STA/LTA:** on one thread at every size, with 100 traces 0.24 against 0.13 s (classic) and 0.19 against 0.16 s (recursive), where seis does more: it takes the median out of each record first (see [Pickers](06-pick.qmd)). On all threads both are slower for a single trace, and classic for 300 traces.
+- **Hypoinverse with 10 and 100 events:** 47 and 68 ms against 7 and 48 ms, nearly all of it for reading the catalog and the stations and making the located catalog. From 1,000 events on seis is 1.7 to 1.8 times as fast on one thread and about twice on 16.
+- **Getting TauP's models ready:** 23 ms for one model against 6 ms, as ObsPy loads a model that it ships ready-made and seis builds it from the model file, once per process.
+- **A single trace of 100,000 samples:** taper and merge, by 0.1 to 0.2 ms, as each call has a fixed cost.
+- **Surface waves:** phase velocities on one thread, by 0.8 to 1.1 ms, and with 5 layers also on 16 threads, by 0.4 ms, and with the derivatives on one, by 1.6 ms. About 1.6 ms of the call for phase velocities is Python around the calculation, and seis computes the group velocities too.
+- **STA/LTA:** on one thread at every size, with 100 traces 0.24 against 0.14 s (classic) and 0.19 against 0.17 s (recursive), where seis does more: it takes the median out of each record first (see [Pickers](06-pick.qmd)). On all threads both are slower for a single trace, and classic for 300 traces.
 
 ## Method
 
@@ -38,8 +38,8 @@ seis is slower on 19 of the 132 inputs that are timed with both, on one thread, 
 - In the case plots, *seis engine* is the time in seis's array-level functions. The original's *Python call* includes its wrapper.
 - Each thread count runs in a fresh process. PyOcto and REAL run on as many threads as seis, pySATSI in as many processes; the other originals on one, so the all-threads bars include parallelism they lack.
 - Timings show the median of repeated runs after a warm-up. Error bars show the range.
-- `dvv`, `pick`, `polarity` and `surface` were timed on 25 December 2026. Each of their processes is kept busy for half a second before its first timing, because calls after a wait are slower, most likely as the processor lowers its clock meanwhile. A first set with a pause in its place was set aside for this reason.
-- The other 17 programs were timed on 24 December 2026, without this half second. Their times of a few milliseconds are less certain, above all on 16 threads.
+- All programs but `cluster` and `nonlinloc` were timed in the night to 26 December 2026, one after another with nothing else running. Each process is kept busy for half a second before its first timing, because calls after a wait are slower, most likely as the processor lowers its clock meanwhile.
+- `cluster` and `nonlinloc` keep their timings of 24 December 2026, made without this half second. A rule written before that night takes new timings only if the originals run as fast as in the ones before, to 5 % at the median. For these two they did not, in two tries: ObsPy and SciPy were 6 % faster, NonLinLoc 5 to 6 % slower, all of it in the Python that writes its files and reads its results. seis was at most 2 % slower in either than in the timings shown, and mostly faster.
 
 ## Commit, hardware and software
 
@@ -59,6 +59,6 @@ seis benchmark --program hash growclust     # two programs, full size
 seis benchmark --out docs/benchmarks/data   # all (about 5½ h): these pages
 ```
 
-It prints a summary and writes one CSV per program and `machine.json` to a new folder `seis-benchmark-<date>` (or `--out`). `seis benchmark --help` lists the options. Without `--quick`, slow measurements get fewer repetitions, down to 3. The timings here have 25 repetitions of `surface` and 10 of `isola` (`--reps`).
+It prints a summary and writes one CSV per program and `machine.json` to a new folder `seis-benchmark-<date>` (or `--out`). `seis benchmark --help` lists the options. Without `--quick`, slow measurements get fewer repetitions, down to 3.
 
 For all comparisons, point `SEIS_BIN_DIR` at the reference binaries, install `pyocto==0.2.2 filterpicker==1.1.0 sourcespec==1.8 six` from PyPI, and set `SEIS_SEISDVV_PROJECT` for SeisDvv.jl, `SEIS_PYSATSI_PYTHON` and `SEIS_ETAS_PYTHON` for pySATSI and etas (see [Running the tests](../developers/tests.qmd)). If an original is missing, the command reports “original not available” and times seis alone; comparisons that need ObsPy are left out where it is not installed.

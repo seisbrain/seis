@@ -6,7 +6,7 @@ title: "Responses and StationXML"
 
 seis against ObsPy 1.5.2: removing responses from hour-long traces at 100 Hz, and reading StationXML with two epochs of three channels per station.
 
-Reading alone favours seis: it reads everything in the file into tables, and prepares a response for use only when it is used, where ObsPy builds an object for everything in the file. The final case includes response removal for one minute on one channel.
+Reading alone favours seis: it reads everything in the file into tables, and prepares a response for use only when it is used, where ObsPy builds an object for everything in the file. Reading takes one thread, however many there are. The final case includes response removal for one minute on one channel.
 
 seis also fixes bugs of ObsPy's response evaluation; see [Differences from ObsPy](../about/inventory.qmd#differences-from-obspy).
 

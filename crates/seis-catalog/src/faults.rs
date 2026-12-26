@@ -11,6 +11,10 @@
 //! How sure the planes and their events are is found by trials, as Hennig
 //! (2007) does for clusters of any kind: each takes a random half of the
 //! events, moves them within their location errors, and starts again.
+//!
+//! The location errors make a cloud of events thicker, most of all in depth,
+//! which turns the plane through it. So their covariance is taken off that of
+//! the events of a group before its plane is found.
 
 use std::cmp::Ordering;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
@@ -25,8 +29,8 @@ use seis_core::stats::median_in_place;
 
 use crate::hdbscan;
 use crate::planes::{
-    CONFIDENCE_LEVEL, Events, Hypocentre, MAX_TRIALS, MIN_FRACTION, MIN_TRIALS, Scatter, cone,
-    hypocentres, strike_and_dip,
+    CONFIDENCE_LEVEL, Events, Hypocentre, MAX_TRIALS, MIN_FRACTION, MIN_TRIALS, Scatter, axes,
+    cone, hypocentres, strike_and_dip,
 };
 
 /// The least ratio of the middle to the smallest eigenvalue of the events
@@ -63,8 +67,9 @@ pub struct Params {
     /// The part of the trials that must find a plane again.
     pub min_plane_fraction: f64,
     pub seed: u64,
-    /// Whether the groups are those of FaultNVC, for comparisons: each has all
-    /// events nearer to it than to another, and all events are never one.
+    /// Whether the groups and planes are those of FaultNVC, for comparisons:
+    /// each group has all events nearer to it than to another, all events are
+    /// never one, and the location errors stay in the planes.
     pub as_original: bool,
 }
 
@@ -114,7 +119,7 @@ pub struct FaultPlanes {
     pub dip: Vec<f64>,
     /// The sides (m) of the rectangle, along the strike and the dip, if the
     /// events fill it evenly: the square root of 12 times their standard
-    /// deviation (Ouillon and others, 2008).
+    /// deviation without the location errors (Ouillon and others, 2008).
     pub length: Vec<f64>,
     pub width: Vec<f64>,
     pub n_events: Vec<i64>,
@@ -207,6 +212,44 @@ impl Search {
         }
         groups
     }
+
+    /// The covariance that the location errors of these events add to that of
+    /// their positions, which have the errors `times` times.
+    fn errors<'a>(self, events: impl Iterator<Item = &'a Hypocentre>, times: f64) -> [Vec3; 3] {
+        let events: Vec<_> = events.collect();
+        let times = if self.as_original { 0.0 } else { times };
+        let of = |a: usize, b: usize| {
+            let errors = events.iter().flat_map(|event| &event.errors);
+            times * errors.map(|x| x[a] * x[b]).sum::<f64>() / events.len() as f64
+        };
+        [0, 1, 2].map(|a| [0, 1, 2].map(|b| of(a, b)))
+    }
+}
+
+/// `x^T matrix y`.
+fn product(x: &Vec3, matrix: &[Vec3; 3], y: &Vec3) -> f64 {
+    dot(x, &matrix.each_ref().map(|row| dot(row, y)))
+}
+
+/// What the location errors have added to the covariance `located` of events:
+/// all of `errors`, or as much as leaves no variance below 0. So errors that
+/// are stated too large don't turn a plane.
+fn added(located: &[Vec3; 3], errors: &[Vec3; 3]) -> [Vec3; 3] {
+    // The most that the errors have of the variance in any direction.
+    let (values, vectors) = axes(located);
+    let unit = [0, 1, 2].map(|k| {
+        // (Events exactly on a plane have a variance of 0 across it.)
+        let deviation = values[k].max(f64::EPSILON * values[2]).sqrt();
+        vectors[k].map(|x| x / deviation)
+    });
+    let scaled = unit.map(|x| unit.map(|y| product(&x, errors, &y)));
+    let part = 1.0 / axes(&scaled).0[2].max(1.0);
+    errors.map(|row| row.map(|x| part * x))
+}
+
+/// The matrix `a - b`.
+fn less(a: &[Vec3; 3], b: &[Vec3; 3]) -> [Vec3; 3] {
+    [0, 1, 2].map(|i| [0, 1, 2].map(|k| a[i][k] - b[i][k]))
 }
 
 /// The scatter of the events of a group about the first.
@@ -275,7 +318,11 @@ fn trial(
         let same = |p: &usize| 2 * shared[*p] > size[*p] + group.len() - shared[*p];
         if let Some(p) = (0..n_planes).find(same) {
             found[p] = g;
-            normals.push((p, scatter(&at, group).plane().0));
+            // (The catalog has the errors once, and the trial adds them again.)
+            let errors = search.errors(group.iter().map(|&k| &catalog[rows[k]]), 2.0);
+            let located = scatter(&at, group).covariance();
+            let shape = less(&located, &added(&located, &errors));
+            normals.push((p, axes(&shape).1[0]));
         }
     }
     for (&i, &group) in rows.iter().zip(&group_of) {
@@ -299,6 +346,10 @@ fn trial(
 /// find them again: a group with more than half of the events of both in common.
 /// An event of less than a third of the density that half of a cluster has is
 /// not of it. All events that are dense enough can be one cluster, too.
+///
+/// The plane of a cluster is that of the covariance of its events less the mean
+/// covariance of their location errors. Clusters that are no wider than their
+/// errors make them, such as events along a line, are no planes.
 ///
 /// The order of the events doesn't matter.
 pub fn fault_planes(events: &Events, params: &Params) -> Result<FaultPlanes> {
@@ -332,22 +383,23 @@ pub fn fault_planes(events: &Events, params: &Params) -> Result<FaultPlanes> {
         max_separation: params.max_separation / 1000.0,
         as_original: params.as_original,
     };
-    let mut flat: Vec<(Vec<usize>, Scatter)> = search
-        .groups(&at)
-        .into_iter()
-        .map(|mut group| {
-            group.sort_unstable();
-            let scatter = scatter(&at, &group);
-            (group, scatter)
-        })
-        .filter(|(_, scatter)| {
-            let (_, small, middle) = scatter.plane();
-            middle > params.min_planarity * small
-        })
-        .collect();
-    flat.sort_by_key(|(group, _)| (std::cmp::Reverse(group.len()), group[0]));
+    let plane = |mut group: Vec<usize>| {
+        group.sort_unstable();
+        let scatter = scatter(&at, &group);
+        let located = scatter.covariance();
+        let errors = search.errors(group.iter().map(|&i| &catalog[i]), 1.0);
+        let added = added(&located, &errors);
+        let (_, small, middle) = scatter.plane();
+        // Events along a line are spread to its sides by their errors only.
+        let (_, [_, side, _]) = axes(&less(&located, &added));
+        let [spread, error] = [&located, &errors].map(|matrix| product(&side, matrix, &side));
+        let is_plane = middle > params.min_planarity * small && spread > 2.0 * error;
+        is_plane.then_some((group, scatter, added))
+    };
+    let mut flat: Vec<_> = search.groups(&at).into_iter().filter_map(plane).collect();
+    flat.sort_by_key(|(group, ..)| (std::cmp::Reverse(group.len()), group[0]));
     let mut plane_of = vec![NONE; catalog.len()];
-    for (p, (group, _)) in flat.iter().enumerate() {
+    for (p, (group, ..)) in flat.iter().enumerate() {
         for &i in group {
             plane_of[i] = p;
         }
@@ -376,7 +428,7 @@ pub fn fault_planes(events: &Events, params: &Params) -> Result<FaultPlanes> {
         membership: vec![f64::NAN; catalog.len()],
         ..FaultPlanes::default()
     };
-    for ((group, scatter), normals) in flat.iter().zip(&normals) {
+    for ((group, scatter, added), normals) in flat.iter().zip(&normals) {
         let fraction = normals.len() as f64 / params.n_trials as f64;
         if fraction < params.min_plane_fraction {
             continue;
@@ -386,7 +438,8 @@ pub fn fault_planes(events: &Events, params: &Params) -> Result<FaultPlanes> {
             let [drawn, member] = counts[i].each_ref().map(|n| f64::from(n.load(Relaxed)));
             out.membership[rows[i]] = member / drawn;
         }
-        let (normal, small, middle) = scatter.plane();
+        let (_, small, middle) = scatter.plane();
+        let ([rest, ..], [normal, ..]) = axes(&less(&scatter.covariance(), added));
         let mean = scatter.mean();
         let mean = [0, 1, 2].map(|k| at[group[0]][k] + mean[k]);
         let [latitude, longitude, depth] = geographic(mean);
@@ -395,10 +448,13 @@ pub fn fault_planes(events: &Events, params: &Params) -> Result<FaultPlanes> {
         let (sin, cos) = strike.to_radians().sin_cos();
         let along = [0, 1, 2].map(|k| sin * local[0][k] + cos * local[1][k]);
         let down = cross(&along, &normal);
+        let of_errors = |direction: &Vec3| product(direction, added, direction);
         let side = |direction: &Vec3| {
             let of = |&i: &usize| dot(&[0, 1, 2].map(|k| at[i][k] - mean[k]), direction);
             let square: f64 = group.iter().map(|i| of(i).powi(2)).sum();
-            (12.0 * square / (group.len() - 1) as f64).sqrt()
+            let located = 12.0 * square / (group.len() - 1) as f64;
+            // (Rounding can leave a variance of 0 below it.)
+            (located - 12.0 * of_errors(direction)).max(0.0).sqrt()
         };
         out.latitude.push(latitude);
         out.longitude.push(longitude);
@@ -409,7 +465,8 @@ pub fn fault_planes(events: &Events, params: &Params) -> Result<FaultPlanes> {
         out.width.push(1000.0 * side(&down));
         out.n_events.push(group.len() as i64);
         out.planarity.push(middle / small);
-        let mean_square = small * (1.0 - 1.0 / group.len() as f64);
+        let located = (rest + of_errors(&normal)).max(0.0);
+        let mean_square = located * (1.0 - 1.0 / group.len() as f64);
         out.thickness.push(1000.0 * mean_square.sqrt());
         out.normal_uncertainty
             .push(cone(normals.iter().copied(), &normal, CONFIDENCE_LEVEL));
@@ -569,6 +626,72 @@ mod tests {
                 .strike
                 .is_empty()
         );
+    }
+
+    /// The errors of a flat cloud come off whole. Stated too large, they come
+    /// off as far as they can be there, and don't turn it.
+    #[test]
+    fn errors_come_off() {
+        let (normal, along) = sdr_to_vectors(30.0, 60.0, 0.0);
+        let down = cross(&normal, &along);
+        let sum = |parts: [(f64, Vec3); 3]| {
+            let of = |a: usize, b: usize| parts.iter().map(|(v, x)| v * x[a] * x[b]).sum::<f64>();
+            [0, 1, 2].map(|a| [0, 1, 2].map(|b| of(a, b)))
+        };
+        let (north, east, up) = ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]);
+        let errors = |times: f64| sum([(times, north), (2.0 * times, east), (30.0 * times, up)]);
+        for (across, stated) in [(0.0, 1.0), (3.0, 1.0), (0.0, 0.0), (0.0, 4.0)] {
+            let cloud = sum([(across, normal), (50.0, down), (200.0, along)]);
+            let there = errors(f64::min(stated, 1.0));
+            let located = [0, 1, 2].map(|a| [0, 1, 2].map(|b| cloud[a][b] + there[a][b]));
+            let left = less(&located, &added(&located, &errors(stated)));
+            for (x, truth) in left.as_flattened().iter().zip(cloud.as_flattened()) {
+                assert!((x - truth).abs() < 1e-9, "{across} {stated}: {left:?}");
+            }
+        }
+    }
+
+    /// Without location errors nothing is taken off: the planes are those of
+    /// the positions as they are, to the last bit.
+    #[test]
+    fn nothing_comes_off_without_errors() {
+        let (mut offsets, _) = events(100, 30, 2);
+        // (From south to north, the order in which the events are taken.)
+        offsets.sort_by(|a, b| a[0].total_cmp(&b[0]));
+        let catalog = Catalog::new(&offsets, [46.0, 7.4], 0.0);
+        let planes = fault_planes(&catalog.events(), &params()).unwrap();
+        assert_eq!(planes.strike.len(), 3);
+        let at = hypocentres(&catalog.events()).unwrap();
+        let at: Vec<Vec3> = at.iter().map(|event| event.position).collect();
+        for p in 0..3 {
+            let on = |i: &usize| planes.plane_id[*i] == p as i64;
+            let group: Vec<usize> = (0..at.len()).filter(on).collect();
+            let scatter = scatter(&at, &group);
+            let (normal, small, middle) = scatter.plane();
+            let local = local_axes(planes.latitude[p], planes.longitude[p]);
+            let angles = strike_and_dip(&normal, &local);
+            assert_eq!([planes.strike[p], planes.dip[p]], angles);
+            assert_eq!(planes.planarity[p], middle / small);
+            let mean_square = small * (1.0 - 1.0 / group.len() as f64);
+            assert_eq!(planes.thickness[p], 1000.0 * mean_square.sqrt());
+        }
+    }
+
+    /// Events exactly on a vertical plane, whose errors are along it, are not
+    /// off it by the rounding of their variance across it.
+    #[test]
+    fn errors_along_a_plane_only() {
+        for seed in 0..20 {
+            let mut rng = Rng::for_stream(seed, 0);
+            let mut within = || HALF * (rng.uniform() * 2.0 - 1.0);
+            let offsets: Vec<Vec3> = (0..50).map(|_| [within(), 0.0, within()]).collect();
+            let mut catalog = Catalog::new(&offsets, [46.0, 7.4], 0.0);
+            catalog.0[7].fill(SIGMA);
+            let planes = fault_planes(&catalog.events(), &params()).unwrap();
+            assert_eq!(planes.dip.len(), 1);
+            let thickness = planes.thickness[0];
+            assert!((0.0..1e-3).contains(&thickness), "{seed}: {thickness}");
+        }
     }
 
     /// Neither the order of the events nor the threads change the planes; the

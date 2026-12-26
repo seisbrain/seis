@@ -473,7 +473,7 @@ plt.show()
 ```
 
 - **Too small** a distance leaves too few events around each one: a plane needs `min_events` (8), and errors of location are large compared with the distance.
-- **Depth errors larger than the horizontal ones** make the dip too steep where a fault ends within `max_separation`: by 15 degrees on a small one, with a `normal_uncertainty` of 2 ([numbers](../about/catalog.qmd#depth-errors)). Other distances can give the same wrong dip. Compare the depth errors with the size of the fault, as [below](#check-faults).
+- **Depth errors larger than the horizontal ones** make the dip too steep where a fault ends within `max_separation`: by 15 degrees on a small one, with a `normal_uncertainty` of 2 ([numbers](../about/catalog.qmd#depth-errors)). Other distances can give the same wrong dip. Where the depth errors are more than about a tenth of the width of a fault, use the dip of [`fault_planes`](#faults), which takes them off.
 - **Too large** a distance mixes faults. Events near the place where they meet then have no plane, or one that belongs to neither fault. `normal_uncertainty` doesn't show this (it is about 1 degree there), as it is of the errors of location only.
 
 The options to know:
@@ -510,7 +510,7 @@ found = catalog.fault_planes(relocated)
 found.planes.round(2)
 ```
 
-Each fault is a rectangle: its centre (`latitude`, `longitude`, `depth` in m), its `length` along the strike and `width` along the dip (m). It is the one that events with this scatter fill evenly, so a few stray events hardly change it, and some events lie outside. Where the events crowd in the middle of a fault, it is smaller than the fault. If every fault has a dip near 0, look at the depths: they may be in km instead of m, or fixed. If it is one plane across the whole region with a `thickness` of kilometres, it is more likely the seismogenic layer than a fault, even with a `plane_fraction` near 1. `found.members` has the fault of each event, −1 for none:
+Each fault is a rectangle: its centre (`latitude`, `longitude`, `depth` in m), its `length` along the strike and `width` along the dip (m). It is the one that events with this scatter, less their location errors, fill evenly, so a few stray events hardly change it, and some events lie outside. Where the events crowd in the middle of a fault, it is smaller than the fault. If every fault has a dip near 0, look at the depths: they may be in km instead of m, or fixed. If it is one plane across the whole region with a `thickness` of kilometres, it is more likely the seismogenic layer than a fault, even with a `plane_fraction` near 1. `found.members` has the fault of each event, −1 for none:
 
 ```{python}
 found.members.head().round(2)
@@ -556,13 +556,9 @@ plt.show()
 - `thickness` is how far the events are from the plane (m, root mean square). If it is several times the location errors, this is a zone of several faults or a bent one, for which `event_planes` says more, however high the `plane_fraction`.
 - `membership` of an event is the part of these trials in which it was on the plane. In made-up catalogs 97 % of the events with 0.95 or more were on that fault, but only half to two thirds of those below 0.6.
 
-**Depth errors.** Compare the `width` of a fault with the depth errors of its events, where these are larger than the horizontal ones ([numbers](../about/catalog.qmd#depth-errors)):
+**Location errors.** What they add to the scatter of the events is taken off before a plane is fitted ([numbers](../about/catalog.qmd#depth-errors)). So give those of the events relative to each other, not of where the whole group lies. If depth errors are stated too small, the dip is too steep. If they are stated too large, narrow faults are missed.
 
-- Above about a tenth of the width, expect a dip that is some degrees too steep.
-- From about a fifth on, don't use the dip: the true normal is mostly outside `normal_uncertainty`.
-- A steep plane less than about four depth errors wide may be no fault. The errors alone spread events along a line, or of one source, that far.
-
-**What is missed.** A fault that is not in the table can still be there. How many are found depends on the errors of location ([numbers](../about/catalog.qmd#known-faults)). Three options change that:
+**What is missed.** A fault that is not in the table can still be there. How many are found depends on the errors of location ([numbers](../about/catalog.qmd#known-faults)). One narrower than about 3.5 depth errors isn't returned, as the errors alone spread events along a line that far. Three options change how many are found:
 
 | Option | Default | |
 |---|---|---|

@@ -118,13 +118,15 @@ def angle(one, other) -> np.ndarray:
     return np.degrees(np.arctan2(away, np.abs(np.sum(one * other, axis=-1))))
 
 
-def on_fault(rng, n: int, strike: float, dip: float, half: float) -> np.ndarray:
+def on_fault(rng, n: int, strike: float, dip: float, half, width=None) -> np.ndarray:
     """``n`` random points (north, east, up, in m) of a fault, up to ``half``
-    from its middle along the strike and the dip."""
+    from its middle along the strike, and along the dip too or half ``width``."""
     s, d = np.radians(strike), np.radians(dip)
     along = np.array([np.cos(s), np.sin(s), 0.0])
     down = np.array([-np.sin(s) * np.cos(d), np.cos(s) * np.cos(d), -np.sin(d)])
     a, b = rng.uniform(-half, half, (2, n, 1))
+    if width is not None:
+        b *= width / (2 * half)
     return a * along + b * down
 
 

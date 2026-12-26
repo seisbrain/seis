@@ -1825,7 +1825,7 @@ fn long_late_windows_are_bounded() {
         slw: [0.0, 0.0, 4e-4, 5e-4],
         ..Params::default()
     };
-    let run = |n, distances: &[f64]| {
+    let run_with = |n, distances: &[f64], params: &Params| {
         compute(
             &homogeneous(),
             &[1000.0],
@@ -1833,11 +1833,22 @@ fn long_late_windows_are_bounded() {
             distances,
             &[0],
             Sampling { dt: 0.01, n },
-            &narrow,
+            params,
         )
     };
+    let run = |n, distances: &[f64]| run_with(n, distances, &narrow);
     // 10000 s: 6.2 million wavenumbers at 50 Hz
     let long = run(1_000_001, &[1e4, 2e4]);
+    assert!(
+        matches!(&long, Err(QseisError::Limit(e)) if e.name.contains("per frequency")),
+        "{long:?}"
+    );
+    // More than 32 bits count, at the lowest frequency too
+    let slow = Params {
+        slw: [0.0, 0.0, 4e5, 5e5],
+        ..Params::default()
+    };
+    let long = run_with(1_000_001, &[1e4, 2e4], &slow);
     assert!(
         matches!(&long, Err(QseisError::Limit(e)) if e.name.contains("per frequency")),
         "{long:?}"

@@ -382,11 +382,7 @@ settings! { Config {
 
 /// The settings of PyOcto's interface and of ``legacy`` alone, which are not
 /// in ``DEFAULTS``.
-const HIDDEN: [&str; 3] = [
-    "min_p_and_s_picks",
-    "queue_memory_protection_dfs_size",
-    "legacy_pyocto",
-];
+const HIDDEN: [&str; 2] = ["queue_memory_protection_dfs_size", "legacy_pyocto"];
 
 /// The settings that are lengths (m; the crate's km).
 const LENGTHS: [&str; 2] = ["min_node_size", "min_node_size_location"];

@@ -50,6 +50,7 @@ class TestSettings:
     def test_defaults(self):
         d = R.DEFAULTS
         assert (d["min_p_picks"], d["min_s_picks"], d["min_picks"]) == (3, 0, 8)
+        assert d["min_p_and_s_picks"] == 0
         assert d["max_rms"] == 0.5 and d["drt"] == 0.0
         assert d["depth_max"] == 40_000.0 and d["depth_spacing"] == 2_000.0
         # what no option with a default or setting is

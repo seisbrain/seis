@@ -36,7 +36,13 @@ from seis.core.stations import (
 )
 
 #: The parameters of the binding that are options of `associate()`.
-_OPTIONS = ("min_picks", "min_p_picks", "min_s_picks", "max_residual")
+_OPTIONS = (
+    "min_picks",
+    "min_p_picks",
+    "min_s_picks",
+    "min_p_and_s_picks",
+    "max_residual",
+)
 
 SETTINGS = Defaults({k: v for k, v in _octo.DEFAULTS.items() if k not in _OPTIONS})
 """
@@ -68,6 +74,7 @@ def associate(
     min_picks: int = 8,
     min_p_picks: int = 3,
     min_s_picks: int = 0,
+    min_p_and_s_picks: int = 0,
     max_residual: float = 1.5,
     settings: Mapping | None = None,
 ) -> Association:
@@ -100,6 +107,9 @@ def associate(
         Fewest picks of an event, P and S together.
     min_p_picks, min_s_picks : int, default 3 and 0
         Fewest stations of an event with a P pick, and with an S pick.
+    min_p_and_s_picks : int, default 0
+        Fewest stations of an event with both. With 3 there are fewer false events, but
+        no event of P picks alone.
     max_residual : float, default 1.5
         How far (s) a pick may be from the time predicted for it, for the
         event to take it.
@@ -177,6 +187,7 @@ def associate(
             min_picks=min_picks,
             min_p_picks=min_p_picks,
             min_s_picks=min_s_picks,
+            min_p_and_s_picks=min_p_and_s_picks,
             max_residual=max_residual,
         )
     )

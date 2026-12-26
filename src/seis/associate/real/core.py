@@ -36,6 +36,7 @@ _OPTIONS = (
     "min_picks",
     "min_p_picks",
     "min_s_picks",
+    "min_p_and_s_picks",
     "max_rms",
 )
 
@@ -212,6 +213,7 @@ def associate(
     min_picks: int = 8,
     min_p_picks: int = 3,
     min_s_picks: int = 0,
+    min_p_and_s_picks: int = 0,
     max_rms: float = 0.5,
     settings: Mapping | None = None,
 ) -> Association:
@@ -256,6 +258,9 @@ def associate(
         Fewest picks of an event, P and S together.
     min_p_picks, min_s_picks : int, default 3 and 0
         Fewest P picks and S picks of an event.
+    min_p_and_s_picks : int, default 0
+        Fewest stations of an event with both. With 3 there are fewer false events, but
+        no event of P picks alone.
     max_rms : float, default 0.5
         Largest scatter (s) of the origin times that the picks of an event give:
         the root of their mean squared difference from the median, over one less

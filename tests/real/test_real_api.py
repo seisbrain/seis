@@ -130,6 +130,8 @@ class TestAssociate:
             ({"min_picks": 33}, 0),
             ({"min_p_picks": 17}, 0),
             ({"min_s_picks": 17}, 0),
+            ({"min_p_and_s_picks": 16}, 6),
+            ({"min_p_and_s_picks": 17}, 0),
             ({"settings": {"SAnum": 0}}, 6),
             ({"settings": {"tint": 1e5}}, 1),
         ):

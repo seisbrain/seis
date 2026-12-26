@@ -35,6 +35,7 @@ def associate(
     min_picks: int = 8,
     min_p_picks: int = 3,
     min_s_picks: int = 0,
+    min_p_and_s_picks: int = 0,
     max_rms: float = 0.5,
     settings: Mapping | None = None,
 ) -> Association:
@@ -62,6 +63,8 @@ def associate(
         Farthest station (m) whose picks count.
     min_picks, min_p_picks, min_s_picks : int, default 8, 3 and 0
         The fewest picks of an event.
+    min_p_and_s_picks : int, default 0
+        The fewest stations with both a P and an S pick.
     max_rms : float, default 0.5
         Largest scatter (s) of the origin times.
     settings : dict, optional

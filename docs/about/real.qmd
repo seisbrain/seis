@@ -68,8 +68,7 @@ What a model has above sea level is left out: the time from there to the station
 | `-R` tint/gap, latref0/lonref0 | [`settings`](../user-guide/real.qmd#settings) |
 | `-R` GCarc0 | `max_station_distance` |
 | `-V` vp0/vs0/s_vp0/s_vs0/ielev (km/s) | `velocity_p`, `velocity_s`, or a `velocity_model` in place of them, and `settings` (m/s) |
-| `-S` np0/ns0/nps0/std0 | `min_p_picks`, `min_s_picks`, `min_picks`, `max_rms` |
-| `-S` npsboth0, the fewest stations with both phases | none |
+| `-S` np0/ns0/nps0/npsboth0/std0 | `min_p_picks`, `min_s_picks`, `min_picks`, `min_p_and_s_picks`, `max_rms` |
 | `-S` dtps/nrt/drt/nxd/rsel | `settings` |
 | `-D` year/month/day/latitude | the times of the picks; the stations' mean latitude |
 | `-G` and `ttdb.txt` | made from the velocity model |
@@ -101,7 +100,7 @@ REAL seeds its relocation from the clock, so the refined locations are compared 
 - **No magnitudes** (REAL's preliminary ML from pick amplitudes): use `seis.source`. No resolution file.
 - **Absolute times and calendar dates**, where REAL writes day 32 past the end of a month.
 - **A default for the spacing of the sources**, a fifth of `search_radius` and at most 4 km; REAL has none, and `real.legacy.associate` takes a fifth. Of 30 synthetic events under 100 stations over 500 km, `std0` = 0.5 s left out none with sources 4 km apart, 3 with 5 km and 9 with 8 km.
-- **No smallest number of S picks**, and none of stations with both phases: REAL's `ns0` is 0 unless `min_s_picks` is given, and `npsboth0` always. LOC-FLOW's 2 and 2 find nothing in P picks alone.
+- **No smallest number of S picks**, and none of stations with both phases, unless `min_s_picks` or `min_p_and_s_picks` is given. LOC-FLOW's 2 and 2 (`ns0`, `npsboth0`) find nothing in P picks alone.
 - **No `nxd` by default** (REAL's is 0.5, which `real.legacy.associate` and `compat` keep). The limit holds the depth too, so on networks of 1 to 5 km radius it dropped 11 to 31 of 40 synthetic events at depths of 0.3 to 5 km; without it all are found, and no false ones. On networks of 10 to 80 km radius all 40 are found with and without it.
 - **Stations** are network and station codes, as REAL's; of the picks of its sensors within a window, the one of largest weight stays, whatever their order. REAL compares each pick only with the one before it, so that the most probable may go or a less probable one stay beside it. With equal weights both rules keep the same picks. The grid is scaled at the stations' mean latitude (REAL's is 0, which distorts the grid away from the equator).
 

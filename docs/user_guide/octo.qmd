@@ -29,6 +29,7 @@ located = hypo.locate(events, ex.inventory, ex.model).catalog
 |---|---|---|
 | `min_picks` | 8 | Fewest picks of an event, P and S together. The option that matters most: [choose it](#shifted-picks) for your network, higher where events follow each other within some 10 s, lower where shifted picks give next to no events. |
 | `min_p_picks`, `min_s_picks` | 3, 0 | Fewest stations with a P and with an S pick (REAL counts picks). |
+| `min_p_and_s_picks` | 0 | Fewest stations with both. A few of them, such as 3, keep out many false events, but P picks alone then make none. |
 | `max_residual` | 1.5 | How far (s) a pick may be from the time predicted for it, for the event to take it. Larger for a poor velocity model, smaller for a good one: with fewer false events `min_picks` can be lower. |
 | `margin` | 20000 | How far (m) outside the network events are searched, from its outermost stations. A gap inside the network is searched whatever its size. An event farther out comes out at the edge, with a wrong depth and time too: a `SearchEdgeWarning` counts them. |
 | `depth_min`, `depth_max` | 0, 40000 | The depths searched (m below sea level). An event outside comes out at the end, with a wrong epicentre too: a `SearchEdgeWarning` counts them. Above sea level: [below](#above-sea-level). |
@@ -37,7 +38,7 @@ The other parameters of PyOcto go in `settings` by its own names, only those you
 
 - **S picks at the time of a P pick**, as a [picker of horizontals](pick.qmd#phases) gives them, make the depths kilometres too shallow: leave them out first.
 - **P picks of S waves:** a trigger often picks the S wave on the vertical again, and enough of them make a second event some seconds after the first. FilterPicker does it less often, but with strong S waves still: for the picks of either set `min_interevent_time` to 10 s, which also loses one of two real events closer than that.
-- **Many false picks,** as `trigger` gives them on noisy records, make false events with 8 picks. In a [made-up quiet hour](../case-studies/continuous-records.qmd) there were 59 of these beside 13 true ones; with `min_picks=10` there were 21, and still 13 true ones.
+- **Many false picks,** as `trigger` gives them on noisy records, make false events with 8 picks. In a [made-up quiet hour](../case-studies/continuous-records.qmd) there were 59 of these beside 13 true ones. With `min_picks=10` there were 21, and as few with `min_p_and_s_picks=3` and 8 picks; both still found 13 true ones.
 
 ## Read the result {#result}
 
@@ -118,7 +119,7 @@ For stations on mountains, and events above sea level under them, give a negativ
 |---|---|
 | km and km/s | m and m/s |
 | `n_picks`, `n_p_picks`, `n_s_picks` (10, 3, 3) | `min_picks`, `min_p_picks`, `min_s_picks` (8, 3, 0) |
-| `n_p_and_s_picks` (3), the fewest stations with both phases | none |
+| `n_p_and_s_picks` (3) | `min_p_and_s_picks` (0) |
 | `pick_match_tolerance` | `max_residual` |
 | `xlim`, `ylim` | `margin` around the stations |
 | `zlim` | `depth_min`, `depth_max` |

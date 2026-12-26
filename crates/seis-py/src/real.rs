@@ -50,12 +50,7 @@ settings! { Config {
 
 /// The settings that are not in ``DEFAULTS``: the required one, and those of
 /// REAL's interface and of ``legacy`` alone.
-const HIDDEN: [&str; 4] = [
-    "search_radius",
-    "min_p_and_s_picks",
-    "latitude_center",
-    "legacy_real",
-];
+const HIDDEN: [&str; 3] = ["search_radius", "latitude_center", "legacy_real"];
 
 /// Settings in m that the crate takes in degrees of arc.
 const ARCS: [&str; 3] = [

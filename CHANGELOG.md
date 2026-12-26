@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `seis.associate.octo.associate()` and `seis.associate.real.associate()` take `min_p_and_s_picks`, the fewest stations of an event with both a P and an S pick, as PyOcto and REAL do. It is 0 by default.
 - The `PoorFitWarning` of `seis.locate.hypodd.relocate()` about groups that no differential time links names the events outside the largest group. It gave the sizes of the groups.
 - A DataFrame or CSV file of picks without the column `station` is an error that says so. It counted as a table of events, with "events has repeated event ids".
 - `seis.pick.trigger()` refuses a `trigger_threshold` above `lta / sta`, the largest value that the ratio can have. It gave an empty table, as for a quiet record.

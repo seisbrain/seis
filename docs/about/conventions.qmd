@@ -185,6 +185,7 @@ One name means one thing, and one thing has one name, in options and in the colu
 | Reach of a travel-time table (m) | `depth_max`, for `seis.taup` `distance_max` too | NonLinLoc, `seis.taup` |
 | Grid of trial sources (m) | `search_radius` (half its width), `horizontal_spacing`, for REAL `depth_spacing` too; `margin` around the stations | ISOLA, REAL; NonLinLoc, Octo |
 | Fewest picks of an event | `min_picks`, `min_p_picks`, `min_s_picks` | HASH, Hypoinverse, NonLinLoc, Octo, REAL |
+| Fewest stations of an event with both a P and an S pick | `min_p_and_s_picks` | Octo, REAL |
 | Fewest differential times that must link two events | `min_obs` | GrowClust, HypoDD, `locate.catalog_differential_times`, `waveform.correlation_differential_times` |
 | Standard deviation of the pick times (s) | `pick_uncertainty` | NonLinLoc, `pick.polarity` |
 | Error of every pick, whatever its own uncertainty, from which those of a location follow (s) | `reading_error` | Hypoinverse |

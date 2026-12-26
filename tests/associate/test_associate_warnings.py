@@ -272,6 +272,13 @@ def test_picks_that_can_make_no_event(program):
     assert "0 P picks, min_p_picks is 3" in said[EventSkippedWarning]
     out, said = run(program, *given, min_picks=8)
     assert len(out.events) == 5 and said == {}
+    # P picks at all four stations, S picks at two of them
+    both = picks["station"].isin(picks["station"].unique()[:2])
+    given = picks[both | (picks["phase_hint"] == "P")], ds.inventory
+    _, said = run(program, *given, min_picks=4, min_p_and_s_picks=3)
+    assert "2 stations with both, min_p_and_s_picks is 3" in said[EventSkippedWarning]
+    out, said = run(program, *given, min_picks=4, min_p_and_s_picks=2)
+    assert len(out.events) == 5 and said == {}
 
 
 @pytest.mark.parametrize("program", [octo.associate, associate_at_40_km])

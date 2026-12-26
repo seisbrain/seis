@@ -291,6 +291,7 @@ OPTIONS = {
     "min_good_cc": "correlation from which a time is good; the others are used too",
     "min_height": "least height of a peak",
     "min_obs": "fewest times that must link two events",
+    "min_p_and_s_picks": "fewest stations of an event with a P and an S pick",
     "min_p_picks": "fewest P picks of an event",
     "min_picks": "fewest picks of an event",
     "min_probability": "probability from which a polarity is decided",

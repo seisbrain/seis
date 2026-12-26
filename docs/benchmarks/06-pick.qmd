@@ -8,7 +8,7 @@ title: "Pickers"
 
 The STA/LTA methods of seis take the median out of each record first, as an offset hides arrivals from them. ObsPy's do not. The version of seis that brought this takes about 1 ms longer for an hour at 100 Hz than the one before: 0.24 instead of 0.13 s for 100 traces on one thread (classic), and 0.19 instead of 0.10 s (recursive).
 
-With 300 traces on one thread, the repetitions of seis vary from 0.7 to 8.5 s (classic) and from 0.6 to 3.0 s (recursive). The results alone take 860 MB. In the slow repetitions of an earlier run the system spent most of the time on handing out memory again, in the fast ones nearly none.
+With 300 traces on one thread, the repetitions of seis vary from 0.7 to 8.5 s (classic) and from 0.6 to 3.0 s (recursive). The results alone take 860 MB.
 
 seis also fixes bugs of the originals; see [Differences from the originals](../about/pick.qmd#differences-from-the-originals).
 

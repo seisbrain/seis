@@ -128,7 +128,7 @@ A run of 964 steps with 100 receivers ([benchmark](../benchmarks/specfem2d.qmd))
 |---|---|---|---|
 | 200 | 0.08 s | 0.04 s | 0.16 s |
 | 1,800 | 0.47 s | 0.13 s | 0.89 s |
-| 7,200 | 1.9 s | 0.32 s | 3.6 s |
+| 7,200 | 1.9 s | 0.33 s | 3.6 s |
 
 SPECFEM2D's times are those of the mesher and the solver in double precision, with their files. The largest run takes 17 MB in seis.
 

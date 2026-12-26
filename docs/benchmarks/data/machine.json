@@ -353,14 +353,12 @@
       }
     },
     "nonlinloc": {
-      "date": "2026-12-24T10:04:02+00:00",
+      "date": "2026-12-25T23:26:56+00:00",
       "quick": false,
-      "load_start": 0.98,
-      "load_end": 1.11,
-      "under_load": false,
-      "commit": "b56c846f6415c199888ee71207cbfa37ab5ad982",
+      "load_start": 0.88,
+      "load_end": 1.02,
+      "commit": "e56d6aa25de9b6725c4e35d1dd1af82d54c34d0c",
       "dirty": false,
-      "package": "seis",
       "version": "0.0.1",
       "machine": {
         "cpu": "11th Gen Intel(R) Core(TM) i7-11800H @ 2.30GHz",

@@ -38,8 +38,10 @@ seis is slower on 18 of the 132 inputs that are timed with both, on one thread, 
 - In the case plots, *seis engine* is the time in seis's array-level functions. The original's *Python call* includes its wrapper.
 - Each thread count runs in a fresh process. PyOcto and REAL run on as many threads as seis, pySATSI in as many processes; the other originals on one, so the all-threads bars include parallelism they lack.
 - Timings show the median of repeated runs after a warm-up. Error bars show the range.
-- All programs but `cluster` and `nonlinloc` were timed in the night to 26 December 2026, one after another with nothing else running. Each process is kept busy for half a second before its first timing, because calls after a wait are slower, most likely as the processor lowers its clock meanwhile.
-- `cluster` and `nonlinloc` keep their timings of 24 December 2026, made without this half second. A rule written before that night takes new timings only if the originals run as fast as in the ones before, to 5 % at the median. For these two they did not, in two tries: ObsPy and SciPy were 6 % faster, NonLinLoc 5 to 6 % slower, all of it in the Python that writes its files and reads its results. seis was at most 2 % slower in either than in the timings shown, and mostly faster.
+- All programs but `cluster` were timed in the night to 26 December 2026, one after another, while other programs used 0.02 cores or less at the median. Each process is kept busy for half a second before its first timing, because calls after a wait are slower, most likely as the processor lowers its clock meanwhile.
+- A rule written before that night compares each original with its timings of 24 December, to see whether the computer ran as fast: the median over the inputs of 0.1 s and more may differ by 5 %. `cluster` and `nonlinloc` missed it in two tries.
+- `cluster` keeps its timings of 24 December, made without the half second. ObsPy and SciPy were 6 % faster in both tries. seis took 3 to 4 % less at the median, so the timings shown hold for the present version, too.
+- `nonlinloc` has those of the first try, seis and the original from the same run. The original's own run, which the speed-ups use, took as long as before (0.2 % less at the median), but its Python call 11 % longer. seis took 11 % less than on 24 December.
 
 ## Commit, hardware and software
 

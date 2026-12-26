@@ -96,9 +96,9 @@ pub(crate) fn finite(name: &'static str, value: f64) -> Result<f64, PickError> {
     }
 }
 
-/// Largest number of samples a window may span (2^40, far beyond any
-/// trace that fits in memory); keeps sample counts exact in f64.
-pub const MAX_WINDOW: usize = 1 << 40;
+/// Largest number of samples a window may span (2^40, on 32 bits 2^30: far
+/// beyond any trace that fits in memory); keeps sample counts exact in f64.
+pub const MAX_WINDOW: usize = if usize::BITS > 40 { 1 << 40 } else { 1 << 30 };
 
 /// `seconds * sampling_rate` samples, rounded to the nearest integer (half
 /// away from zero), checked to be in `min..=MAX_WINDOW`.

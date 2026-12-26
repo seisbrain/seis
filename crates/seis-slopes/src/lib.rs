@@ -37,7 +37,7 @@ pub const MAX_SLOPES: usize = 10_000;
 
 /// The most samples that one scan lines up: those of the record, times the
 /// channels of a window, times the slopes.
-pub const MAX_WORK: usize = 1_000_000_000_000;
+pub const MAX_WORK: u64 = 1_000_000_000_000;
 
 /// Between a slope and the next, the farthest channel of a window moves by
 /// at most this many samples; a parabola through the best semblance and its
@@ -132,8 +132,10 @@ impl Scan {
             count.max(2).saturating_add(1),
             MAX_SLOPES,
         )?;
-        let work = [shape.0, shape.1, p.window_channels, n];
-        seis_check::checked_product("the number of samples to line up", &work, MAX_WORK)?;
+        let work = [shape.0, shape.1, p.window_channels, n]
+            .iter()
+            .fold(1, |work: u64, &d| work.saturating_mul(d as u64));
+        check_size("the number of samples to line up", work, MAX_WORK)?;
         let part = |i: usize| i as f64 / (n - 1) as f64;
         let slopes: Vec<f64> = (0..n).map(|i| low + (high - low) * part(i)).collect();
         let scan = Scan {

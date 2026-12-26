@@ -266,14 +266,14 @@ pub(crate) fn integrate(
     // The most wavenumbers of each distance at any frequency, if the run is
     // not too large.
     let count = |zero: &[[f64; 4]], top: &[[f64; 4]]| -> Result<Vec<usize>> {
-        let (mut most, mut work) = (vec![2; nr], 0usize);
+        let (mut most, mut work) = (vec![2; nr], 0u64);
         for lf in lf1..nf {
             for ir in 0..nr {
                 let n = last(lf, cutoffs(lf, zero[ir], top[ir])[3]);
                 most[ir] = n.max(most[ir]);
                 // (the nearest distance has the most)
                 let solved = if ir == 0 { s.lp } else { 0 };
-                work = work.saturating_add(n.saturating_mul(1 + solved));
+                work = work.saturating_add((n as u64).saturating_mul(1 + solved as u64));
             }
         }
         let name = "the wavenumbers per frequency (leave out the smallest distances, end the \

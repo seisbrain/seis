@@ -7,7 +7,7 @@ pip install "seis>=0.0.1"
 python -c "import seis; print(seis.__version__)"
 ```
 
-Optional parts are extras, as in `pip install "seis[obspy,io]"`:
+Optional parts are extras. The examples of the guides use three of them: `pip install "seis[obspy,io,viz]"`.
 
 | Extra | What it adds |
 |---|---|

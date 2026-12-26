@@ -186,7 +186,7 @@ The oracle tests (`tests/oracle_tests/`) are skipped unless pytest runs with `--
 
 Tests must hold on Linux, macOS and Windows against an installed wheel (`.github/workflows/release.yaml` runs them with `src/` removed): no bounds on times (`seis benchmark` measures them), and skip POSIX-only checks (`resource`, `/proc`, fork) elsewhere.
 
-Documentation: `docs/` (great-docs; needs Quarto 1.9.18 or newer). Build with `great-docs build`; `.github/workflows/docs.yaml` publishes it to GitHub Pages from main. Releases: set the version in `pyproject.toml` on main, then publish a GitHub release from main with the tag `v<that version>`; `release.yaml` checks the tag and commit, builds the wheels and publishes to PyPI through the `pypi` environment.
+Documentation: `docs/` (great-docs; needs Quarto 1.9.18 or newer). Build with `great-docs build`; `.github/workflows/docs.yaml` builds it for main and for pull requests that change it, and puts it on GitHub Pages with each release: the website describes the version on PyPI, not main. Releases: set the version in `pyproject.toml` on main, then publish a GitHub release from main with the tag `v<that version>`; `release.yaml` checks the tag and commit, builds the wheels and publishes to PyPI through the `pypi` environment.
 
 ## Licensing
 

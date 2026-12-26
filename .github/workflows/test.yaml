@@ -19,6 +19,8 @@
 #   extra, publishes no 3.15 wheels yet).
 #   Free-threaded Pythons (3.14t, 3.15t) are not built: abi3 does not cover
 #   them.
+#   The wheel for the browser (Pyodide) is built and self-tested by
+#   cibuildwheel in a job of its own.
 # - rust: cargo tests with exact golden digests.
 #
 # The original programs (HASH, Hypoinverse, NonLinLoc, GrowClust, HypoDD) are
@@ -279,6 +281,44 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: wheels-${{ matrix.platform }}
+          path: dist/*.whl
+          if-no-files-found: error
+
+  build-pyodide:
+    name: build pyodide
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The version that Pyodide 314 names: `pyodide config get rust_toolchain`.
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: "1.93.0"
+          targets: wasm32-unknown-emscripten
+      # The self-test needs numpy 2.5 and pandas 3.1, which come with Pyodide
+      # 314.1. Once that is out, CIBW_PYODIDE_VERSION: "314.1.0" takes the
+      # place of this step and of CIBW_TEST_ENVIRONMENT.
+      - name: Download the packages for the next Pyodide
+        run: |
+          curl -sSfLO https://github.com/pyodide/pyodide-recipes/releases/download/314-20261209/packages.tar.gz
+          echo "99726b6c78e580d56dbec62a8cecbd9bbe7baae01b40d473ea77ffb3f7d462e3  packages.tar.gz" | sha256sum --check
+          tar -xzf packages.tar.gz -C "$RUNNER_TEMP"
+      - uses: pypa/cibuildwheel@c00fd09edf27d24e38c7ca523f71e198115bee93 # v4.4.0
+        with:
+          only: cp314-pyodide_wasm32
+          output-dir: dist
+        env:
+          MATURIN_PEP517_ARGS: --locked
+          CIBW_TEST_COMMAND: python -m seis test
+          CIBW_TEST_ENVIRONMENT: PIP_FIND_LINKS=${{ runner.temp }}
+          # pyarrow needs it in Pyodide, and its wheel does not say so.
+          CIBW_TEST_REQUIRES: pyodide-unix-timezones
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wheels-pyodide
           path: dist/*.whl
           if-no-files-found: error
 

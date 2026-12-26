@@ -1,6 +1,6 @@
 # Build the documentation with great-docs. A published release also puts it
-# on GitHub Pages, so that the website describes the version that pip
-# installs; pull requests, main and runs by hand only build it.
+# on GitHub Pages, so that the website describes the latest release; pull
+# requests, main and runs by hand only build it.
 # The API reference imports seis, so the extension is built first.
 name: docs
 

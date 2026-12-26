@@ -185,15 +185,17 @@ fn pool() -> PyResult<&'static rayon::ThreadPool> {
         return Ok(pool);
     }
     let threads = wanted_threads();
-    let pool = rayon::ThreadPoolBuilder::new()
+    let builder = rayon::ThreadPoolBuilder::new()
         .num_threads(threads)
-        .thread_name(|i| format!("seis-{i}"))
-        .build()
-        .map_err(|e| {
-            PyRuntimeError::new_err(format!(
-                "cannot start {threads} threads: {e}; RAYON_NUM_THREADS sets how many"
-            ))
-        })?;
+        .thread_name(|i| format!("seis-{i}"));
+    // (WebAssembly has no threads to start: the calling one is the pool)
+    #[cfg(target_family = "wasm")]
+    let builder = builder.use_current_thread();
+    let pool = builder.build().map_err(|e| {
+        PyRuntimeError::new_err(format!(
+            "cannot start {threads} threads: {e}; RAYON_NUM_THREADS sets how many"
+        ))
+    })?;
     let pool: &'static rayon::ThreadPool = Box::leak(Box::new(pool));
     *slot = Some((pid, pool));
     Ok(pool)
@@ -201,8 +203,12 @@ fn pool() -> PyResult<&'static rayon::ThreadPool> {
 
 /// The thread count rayon itself would choose: the first of
 /// ``RAYON_NUM_THREADS`` and ``RAYON_RS_NUM_CPUS`` that is an integer, with
-/// 0 meaning the CPU count, else the CPU count.
+/// 0 meaning the CPU count, else the CPU count. One in WebAssembly, which has
+/// no threads.
 pub(crate) fn wanted_threads() -> usize {
+    if cfg!(target_family = "wasm") {
+        return 1;
+    }
     let cpus = || std::thread::available_parallelism().map_or(1, |n| n.get());
     for name in ["RAYON_NUM_THREADS", "RAYON_RS_NUM_CPUS"] {
         match std::env::var(name)

@@ -753,6 +753,20 @@ def test_reference_argument_errors(noisy, monkeypatch, tmp_path):
         reference.relocate(*args, catalog_dt=dt, solver="lsqr")
 
 
+def test_reference_run_that_hypodd_stops(tmp_path):
+    """More times than the original's arrays hold with SVD: an error, and not a
+    catalog without a relocated event."""
+    from seis.exceptions import ProgramError
+
+    ds = make_synthetic(n_events=180, n_stations=30, event_radius=1500.0, seed=1)
+    args = (ds.catalog, ds.inventory, ds.model)
+    options = {"max_neighbors": 180, "min_obs": 8, "max_obs": 60}
+    dt = hypodd.ph2dt_differential_times(*args[:2], **options)
+    assert len(dt) > 150_000
+    with pytest.raises(ProgramError, match="MAXDATA0"):
+        reference.relocate(*args, catalog_dt=dt, solver="svd", workdir=tmp_path)
+
+
 def test_neighbours_without_a_pair_do_not_count(tmp_path):
     """Events that share few picks: each is linked to max_neighbors others of
     min_obs observations, as by ph2dt with a MINLNK of MINOBS (as the wrapper

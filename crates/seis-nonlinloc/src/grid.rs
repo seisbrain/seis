@@ -213,7 +213,7 @@ mod tests {
         assert!(check_alloc([usize::MAX, 2, 1], "x").is_err());
         assert_eq!(check_alloc([2, 3, 4], "x").unwrap(), 24);
         assert!(check_alloc([0, usize::MAX >> 1, 2], "x").is_err());
-        assert!(check_alloc([0, 1 << 40, 1], "x").is_err());
+        assert!(check_alloc([0, usize::MAX, 1], "x").is_err());
         assert_eq!(check_alloc([0, 5, 2], "x").unwrap(), 0);
     }
 }

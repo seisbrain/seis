@@ -591,7 +591,8 @@ class Inventory(_Immutable):
         contents, kept = self._contents, self._kept[2]
         found = contents.doc.lookup(seed_ids)
         rows = found["channels"]
-        which = np.repeat(np.arange(len(seed_ids)), np.diff(found["offsets"]))
+        counts = np.diff(found["offsets"]).astype(np.intp, copy=False)
+        which = np.repeat(np.arange(len(seed_ids)), counts)
         place = np.searchsorted(kept, rows)
         use = place < len(kept)
         use[use] = kept[place[use]] == rows[use]

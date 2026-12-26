@@ -1,8 +1,9 @@
 # Publishes seis to PyPI when a GitHub release is published. Every check
 # runs first through test.yaml (lint, coverage, an sdist and one wheel per
 # platform, each wheel installed and tested on Python 3.15, except the
-# cross-compiled macOS arm64 wheel, which is only checked to be arm64); the
-# publish job uploads exactly those files.
+# cross-compiled macOS arm64 wheel, which is only checked to be arm64, and
+# the one for the browser, self-tested in Pyodide); the publish job uploads
+# exactly those files.
 #
 # A release publishes only if its tag is v<the version in pyproject.toml> and
 # the tagged commit is on main. A manual dispatch runs the checks and builds

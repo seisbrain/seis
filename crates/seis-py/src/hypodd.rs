@@ -43,8 +43,8 @@ use seis_hypodd::{io, velocity::LayeredModel};
 use crate::common::settings::{Setting, Settings, apply, choice, choice_name, dump};
 use crate::common::units::{Metres, km, km_bounded, m, to_m};
 use crate::common::{
-    Addresses, Columns, MAX_ROWS, Strings, Table, Text, columns, detach, detach_serial,
-    detach_with, functions, settings, value_error, view, view_opt,
+    Addresses, Columns, Int64Array1, MAX_ROWS, Strings, Table, Text, columns, detach,
+    detach_serial, detach_with, functions, settings, value_error, view, view_opt,
 };
 
 /// A float64 column (m) of `t` as km, copied (at most `max` rows).
@@ -693,7 +693,7 @@ fn skips<'py>(py: Python<'py>, s: io::DtSkips) -> PyResult<Bound<'py, PyDict>> {
 fn parse_dt_ct<'py>(
     py: Python<'py>,
     text: &str,
-    ids: PyReadonlyArray1<'py, i64>,
+    ids: Int64Array1<'py>,
     codes_: &Bound<'py, PyAny>,
 ) -> PyResult<Bound<'py, PyDict>> {
     let c = codes(codes_, "codes")?;
@@ -712,7 +712,7 @@ fn parse_dt_ct<'py>(
 fn parse_dt_cc<'py>(
     py: Python<'py>,
     text: &str,
-    ids: PyReadonlyArray1<'py, i64>,
+    ids: Int64Array1<'py>,
     codes_: &Bound<'py, PyAny>,
 ) -> PyResult<Bound<'py, PyDict>> {
     let c = codes(codes_, "codes")?;
@@ -730,7 +730,7 @@ fn parse_dt_cc<'py>(
 fn format_dt_ct(
     py: Python<'_>,
     dt: &Bound<'_, PyDict>,
-    ids: PyReadonlyArray1<'_, i64>,
+    ids: Int64Array1<'_>,
     codes_: &Bound<'_, PyAny>,
 ) -> PyResult<String> {
     let c = codes(codes_, "codes")?;
@@ -746,7 +746,7 @@ fn format_dt_ct(
 fn format_dt_cc(
     py: Python<'_>,
     dt: &Bound<'_, PyDict>,
-    ids: PyReadonlyArray1<'_, i64>,
+    ids: Int64Array1<'_>,
     codes_: &Bound<'_, PyAny>,
 ) -> PyResult<String> {
     let c = codes(codes_, "codes")?;
@@ -854,7 +854,7 @@ fn format_hypodd_inp(
     data: &str,
     phases: Option<Bound<'_, PyAny>>,
     cluster: usize,
-    event_ids: Option<PyReadonlyArray1<'_, i64>>,
+    event_ids: Option<Int64Array1<'_>>,
     schedule: Option<PyReadonlyArray2<'_, f64>>,
     params: Option<&Bound<'_, PyDict>>,
 ) -> PyResult<String> {
@@ -869,8 +869,8 @@ fn format_hypodd_inp(
         config.phases = PhaseSelection::get(&name, "phases")?;
     }
     config.cluster = cluster;
-    if let Some(ids) = view_opt(&event_ids, "event_ids")? {
-        config.event_ids = ids.to_vec();
+    if let Some(ids) = event_ids {
+        config.event_ids = view(&ids, "event_ids")?.to_vec();
     }
     // (not of min_obs: a file may have 0)
     check_limits(&config)?;

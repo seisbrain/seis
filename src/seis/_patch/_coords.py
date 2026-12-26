@@ -333,6 +333,8 @@ def _labels(data):
         from seis.core.times import to_datetime64
 
         return to_datetime64(array)
+    if array.dtype == np.intp:  # (numpy's own integer has 32 bits in the browser)
+        return array.astype(np.int64, copy=False)
     return array.astype("m8[ns]") if array.dtype.kind == "m" else array
 
 

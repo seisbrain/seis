@@ -33,7 +33,8 @@ use crate::common::proj::PyProjection;
 use crate::common::settings::{Setting, Settings, apply_with, dump, skip_none};
 use crate::common::units::{Metres, km, km_bounded, m, to_m};
 use crate::common::{
-    Addresses, Columns, columns, detach, detach_serial, functions, settings, value_error, view,
+    Addresses, Columns, Int64Array1, columns, detach, detach_serial, functions, settings,
+    value_error, view,
 };
 
 /// ``ValueError("<name>: <why>")``.
@@ -324,10 +325,10 @@ struct Arrays<'py> {
     depth: PyReadonlyArray1<'py, f64>,
     station_latitude: PyReadonlyArray1<'py, f64>,
     station_longitude: PyReadonlyArray1<'py, f64>,
-    event_1: PyReadonlyArray1<'py, i64>,
-    event_2: PyReadonlyArray1<'py, i64>,
-    station: PyReadonlyArray1<'py, i64>,
-    phase: PyReadonlyArray1<'py, i64>,
+    event_1: Int64Array1<'py>,
+    event_2: Int64Array1<'py>,
+    station: Int64Array1<'py>,
+    phase: Int64Array1<'py>,
     dt: PyReadonlyArray1<'py, f64>,
     cc: PyReadonlyArray1<'py, f64>,
 }
@@ -413,10 +414,10 @@ fn relocate<'py>(
     depth: PyReadonlyArray1<'py, f64>,
     station_latitude: PyReadonlyArray1<'py, f64>,
     station_longitude: PyReadonlyArray1<'py, f64>,
-    event_1: PyReadonlyArray1<'py, i64>,
-    event_2: PyReadonlyArray1<'py, i64>,
-    station: PyReadonlyArray1<'py, i64>,
-    phase: PyReadonlyArray1<'py, i64>,
+    event_1: Int64Array1<'py>,
+    event_2: Int64Array1<'py>,
+    station: Int64Array1<'py>,
+    phase: Int64Array1<'py>,
     dt: PyReadonlyArray1<'py, f64>,
     cc: PyReadonlyArray1<'py, f64>,
     model_depth: PyReadonlyArray1<'py, f64>,
@@ -510,7 +511,7 @@ fn grid_arrays<'py>(grids: &Bound<'py, PyList>) -> PyResult<Vec<GridSpec<'py>>> 
 /// allocated from the array's length).
 fn grid_index(
     name: &str,
-    a: &PyReadonlyArray1<'_, i64>,
+    a: &Int64Array1<'_>,
     n_grids: usize,
     n_stations: usize,
 ) -> PyResult<Vec<Option<usize>>> {
@@ -556,16 +557,16 @@ fn relocate_3d<'py>(
     depth: PyReadonlyArray1<'py, f64>,
     station_latitude: PyReadonlyArray1<'py, f64>,
     station_longitude: PyReadonlyArray1<'py, f64>,
-    event_1: PyReadonlyArray1<'py, i64>,
-    event_2: PyReadonlyArray1<'py, i64>,
-    station: PyReadonlyArray1<'py, i64>,
-    phase: PyReadonlyArray1<'py, i64>,
+    event_1: Int64Array1<'py>,
+    event_2: Int64Array1<'py>,
+    station: Int64Array1<'py>,
+    phase: Int64Array1<'py>,
     dt: PyReadonlyArray1<'py, f64>,
     cc: PyReadonlyArray1<'py, f64>,
     projection: PyRef<'py, PyProjection>,
     grids: Bound<'py, PyList>,
-    p_grid: PyReadonlyArray1<'py, i64>,
-    s_grid: PyReadonlyArray1<'py, i64>,
+    p_grid: Int64Array1<'py>,
+    s_grid: Int64Array1<'py>,
     _debug_input_addresses: bool,
     params: Option<&Bound<'py, PyDict>>,
 ) -> PyResult<Bound<'py, PyDict>> {

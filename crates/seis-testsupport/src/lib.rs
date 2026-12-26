@@ -137,8 +137,12 @@ pub fn scratch_dir(name: &str) -> PathBuf {
     dir
 }
 
-/// `f` run on a rayon pool of `n` threads.
+/// `f` run on a rayon pool of `n` threads, but in WebAssembly on the only
+/// thread there is.
 pub fn on_threads<R: Send>(n: usize, f: impl FnOnce() -> R + Send) -> R {
+    if cfg!(target_family = "wasm") {
+        return f();
+    }
     let pool = rayon::ThreadPoolBuilder::new().num_threads(n).build();
     pool.unwrap().install(f)
 }

@@ -102,7 +102,7 @@ def _mode_table(values, periods, depth, wave: str) -> pd.DataFrame:
     columns = {
         "wave": waves[np.zeros_like(which)],
         "velocity_type": types[which],
-        "mode": mode.copy(),  # (a view keeps all the indices)
+        "mode": mode.astype(np.int64),  # (a copy: a view keeps all the indices)
         "period": periods[period],
     }
     if to:

@@ -51,7 +51,7 @@ def mechanisms(catalog) -> pd.DataFrame:
         {
             "event_id": events,
             "focal_mechanism_id": rows["resource_id"].to_numpy(),
-            "nodal_plane": np.where(second, 2, 1),
+            "nodal_plane": 1 + second.astype(np.int64),
             "is_either": (other & ~rows["preferred_plane"].isin([1, 2])).to_numpy(),
         }
         | {

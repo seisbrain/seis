@@ -198,8 +198,9 @@ impl<'a> Rows<'a> {
     }
 }
 
-/// `size`, if it is at most `limit`.
-pub fn check_size(name: &str, size: usize, limit: usize) -> Result<usize> {
+/// `size`, if it is at most `limit`. The work of a run, which may be more
+/// than any size in memory, is a `u64`.
+pub fn check_size<T: PartialOrd + Display>(name: &str, size: T, limit: T) -> Result<T> {
     if size <= limit {
         return Ok(size);
     }

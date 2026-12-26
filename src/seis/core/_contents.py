@@ -42,7 +42,7 @@ def _records(spool) -> tuple[pd.DataFrame, np.ndarray]:
     )
     of = records.groupby([lanes.patch, "seed_id"], sort=False).ngroup().to_numpy()
     first, n_channels = np.unique(of, return_index=True, return_counts=True)[1:]
-    records = records.iloc[first].assign(n_channels=n_channels)
+    records = records.iloc[first].assign(n_channels=n_channels.astype(np.int64))
     order, last = np.argsort(of, kind="stable"), np.cumsum(n_channels)
     cables: dict[tuple, int] = {}
     cable = np.zeros(len(records), dtype=np.int64)  # (0: one channel with codes)

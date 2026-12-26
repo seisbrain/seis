@@ -636,7 +636,7 @@ def _merge(parts: list[dict]) -> dict:
         else:
             out[name] = np.concatenate(values)[order]
         del values
-    out["arrival"] = np.cumsum(new) - 1
+    out["arrival"] = np.cumsum(new, dtype=np.int64) - 1
     return out
 
 

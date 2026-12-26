@@ -190,7 +190,8 @@ def cells(
         directions.append(_layers("time_breaks", names, breaks, time, ends))
 
     shape = tuple(len(next(iter(d.columns.values()))) for d in directions)
-    number = np.arange(_limited(np.prod(shape, dtype=np.float64))).reshape(shape)
+    count = _limited(np.prod(shape, dtype=np.float64))
+    number = np.arange(count, dtype=np.int64).reshape(shape)
     row = np.full(len(events), -1, dtype=np.int64)
     row[usable] = number[tuple(d.cell for d in directions)]
     table = pd.DataFrame({"group": number.ravel()})

@@ -1,4 +1,4 @@
-//! [`Table`]: named columns of a dict, borrowed without a copy.
+//! [`Table`]: named columns of a dict, borrowed.
 
 use std::cell::{Cell, OnceCell, RefCell};
 
@@ -7,7 +7,7 @@ use numpy::{Element, PyReadonlyArray, PyReadonlyArray1};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
-use super::{Addresses, Strings, same_len, value_error, view};
+use super::{Addresses, Strings, same_len, value_error, view, widened};
 
 /// Most columns one [`Table`] reads (the bindings read named columns, not
 /// user-chosen ones, so this is never reached).
@@ -49,13 +49,14 @@ column!(PyReadonlyArray1<'py, i64>, I64, "one-dimensional int64");
 column!(PyReadonlyArray1<'py, bool>, Bool, "one-dimensional bool");
 
 /// The columns of a table passed as a dict (``{"latitude": array, ...}``),
-/// read by name: numeric columns as views of the numpy arrays (no copy,
-/// checked as [`view`] checks them), text columns as [`Strings`] (Arrow
-/// read in place). A column is required unless read with an ``_opt``
-/// getter, which takes a missing column or ``None`` as absent. Errors name
-/// a column as ``table['column']``: ``"<table> needs the column '<c>'"``
-/// for a missing one (or [`Table::missing_message`]), ``"<table>['<c>'] must be a one-dimensional float64
-/// array"`` for another dtype or dimension.
+/// read by name: numeric columns as views of the numpy arrays (no copy but
+/// that of [`widened`], checked as [`view`] checks them), text columns as
+/// [`Strings`] (Arrow read in place). A column is required unless read with
+/// an ``_opt`` getter, which takes a missing column or ``None`` as absent.
+/// Errors name a column as ``table['column']``: ``"<table> needs the column
+/// '<c>'"`` for a missing one (or [`Table::missing_message`]),
+/// ``"<table>['<c>'] must be a one-dimensional float64 array"`` for another
+/// dtype or dimension.
 ///
 /// The table records the length of every column it read (for
 /// [`Table::same_len`]) and its data address as ``table['column']`` (for
@@ -119,7 +120,7 @@ impl<'py> Table<'py> {
         PyReadonlyArray<'py, T, D>: Column<'py> + FromPyObjectOwned<'py>,
     {
         let label = self.label(column);
-        let array: PyReadonlyArray<'py, T, D> = item.extract().map_err(|_| {
+        let array: PyReadonlyArray<'py, T, D> = widened::<T>(&item)?.extract().map_err(|_| {
             value_error(format!(
                 "{label}: must be a {} array",
                 <PyReadonlyArray<'py, T, D>>::KIND

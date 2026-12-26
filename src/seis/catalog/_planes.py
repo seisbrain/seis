@@ -332,7 +332,8 @@ def fault_planes(
     members = pd.DataFrame(
         {"event_id": events, **{k: result.pop(k) for k in ("plane_id", "membership")}}
     )
-    planes = pd.DataFrame({"plane_id": np.arange(len(result["strike"])), **result})
+    number = np.arange(len(result["strike"]), dtype=np.int64)
+    planes = pd.DataFrame({"plane_id": number, **result})
     planes.attrs["confidence_level"] = 95.0
     return FaultPlanes(planes, members)
 

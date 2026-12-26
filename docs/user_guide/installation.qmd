@@ -32,6 +32,19 @@ It runs short checks of most programs in a few seconds, prints a table of the re
 
 Next: [Key concepts](basics.qmd), then the [Tutorial](workflow.qmd). seis is highly experimental: read [Validation and limits](../about/seis.qmd#validation-and-limits) before serious use.
 
+## In the browser
+
+seis also runs in the browser, in [Pyodide](https://pyodide.org) 314.1 or a newer version of 314:
+
+```python
+import micropip
+
+await micropip.install("seis>=0.0.1")  # or "seis[io,viz]>=0.0.1"
+import seis
+```
+
+There is one thread, and an array holds at most 2 GB. ObsPy and SeisBench cannot be installed there, `seis.pick.model_pick()` cannot download its weights, and `seis benchmark` does not run.
+
 ## Troubleshooting
 
 - **pip finds no matching distribution, or installs seis 0.0.0** (an empty placeholder): your Python is older than 3.14, or no wheel of 0.0.1 fits your platform. PyPI has no source package of 0.0.1; with [rustup](https://rustup.rs), `pip install git+https://github.com/seisbrain/seis@v0.0.1` builds it.

@@ -40,8 +40,9 @@ use crate::error::{IsolaError, Result};
 /// record (the Bartlett window reaches zero there).
 pub const LAG_FRACTION: f64 = 0.1;
 
-/// Largest memory (bytes) the factored covariance matrices may take.
-pub const MAX_COVARIANCE_BYTES: usize = 4 << 30;
+/// Largest memory (bytes) the factored covariance matrices may take: a
+/// quarter of all of it where a `usize` has 32 bits.
+pub const MAX_COVARIANCE_BYTES: usize = if usize::BITS > 32 { 4 << 30 } else { 1 << 30 };
 
 /// The kind of data covariance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,7 +74,7 @@ pub struct Cholesky {
 
 #[inline]
 fn row(i: usize) -> usize {
-    i * (i + 1) / 2
+    i.saturating_mul(i + 1) / 2
 }
 
 impl Cholesky {

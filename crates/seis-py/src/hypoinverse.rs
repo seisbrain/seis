@@ -20,8 +20,8 @@
 
 use std::sync::Arc;
 
-use numpy::ndarray::{Array1, Array2, ArrayView1};
-use numpy::{IntoPyArray, PyArray1, PyReadonlyArray1, PyReadonlyArray2};
+use numpy::ndarray::{Array1, Array2, ArrayView1, Ix2};
+use numpy::{IntoPyArray, PyArray1, PyReadonlyArray1};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 use rayon::prelude::*;
@@ -38,8 +38,9 @@ use seis_hypoinverse::{
 use crate::common::settings::{apply, dump};
 use crate::common::units::{Metres, km, km_bounded, m, to_m};
 use crate::common::{
-    Addresses, Built, Columns, Strings, Table, Text, Unlocked, columns, detach, detach_serial,
-    detach_with, functions, limit, same_len, settings, value_error, view, view_opt,
+    Addresses, Built, Columns, Int64Array, Int64Array1, Strings, Table, Text, Unlocked, columns,
+    detach, detach_serial, detach_with, functions, limit, same_len, settings, value_error, view,
+    view_opt,
 };
 
 /// s/m of a slowness in s/km (``dtdr``, ``dtdz``, the CRT ``redv``).
@@ -165,8 +166,8 @@ impl PyCrustModel {
         depths: PyReadonlyArray1<'_, f64>,
         velocities: PyReadonlyArray1<'_, f64>,
         grid: (f64, i64, f64, i64, f64, i64, f64, i64),
-        kdhr: PyReadonlyArray1<'_, i64>,
-        kt: PyReadonlyArray2<'_, i64>,
+        kdhr: Int64Array1<'_>,
+        kt: Int64Array<'_, Ix2>,
     ) -> PyResult<Self> {
         let (dd1, nd1, dd2, nd2, dz1, nz1, dz2, nz2) = grid;
         let grid = TableGrid {
@@ -513,18 +514,18 @@ fn locate<'py>(
     station_latitude: PyReadonlyArray1<'py, f64>,
     station_longitude: PyReadonlyArray1<'py, f64>,
     station_elevation: PyReadonlyArray1<'py, f64>,
-    event_offsets: PyReadonlyArray1<'py, i64>,
-    pick_station: PyReadonlyArray1<'py, i64>,
-    pick_phase: PyReadonlyArray1<'py, i64>,
+    event_offsets: Int64Array1<'py>,
+    pick_station: Int64Array1<'py>,
+    pick_phase: Int64Array1<'py>,
     pick_time: PyReadonlyArray1<'py, f64>,
-    pick_weight_code: PyReadonlyArray1<'py, i64>,
+    pick_weight_code: Int64Array1<'py>,
     p_model: &Bound<'py, PyCrustModel>,
     s_model: Option<&Bound<'py, PyCrustModel>>,
     vp_vs_ratio: Option<f64>,
     posb: Option<f64>,
     station_p_delay: Option<PyReadonlyArray1<'py, f64>>,
     station_s_delay: Option<PyReadonlyArray1<'py, f64>>,
-    station_site: Option<PyReadonlyArray1<'py, i64>>,
+    station_site: Option<Int64Array1<'py>>,
     trial_latitude: Option<PyReadonlyArray1<'py, f64>>,
     trial_longitude: Option<PyReadonlyArray1<'py, f64>>,
     trial_model_depth: Option<PyReadonlyArray1<'py, f64>>,
@@ -534,6 +535,7 @@ fn locate<'py>(
 ) -> PyResult<Bound<'py, PyDict>> {
     let cfg = config(settings, "locate")?;
     let model = crust_model(p_model, s_model, vp_vs_ratio, posb)?;
+    let station_site = station_site.map(|a| a.0);
     let mut a = Addresses::new(_debug_input_addresses);
     let stations = Stations {
         latitude: a.view(&station_latitude, "station_latitude")?,
@@ -615,20 +617,21 @@ fn trial_datums<'py>(
     station_latitude: PyReadonlyArray1<'py, f64>,
     station_longitude: PyReadonlyArray1<'py, f64>,
     station_elevation: PyReadonlyArray1<'py, f64>,
-    event_offsets: PyReadonlyArray1<'py, i64>,
-    pick_station: PyReadonlyArray1<'py, i64>,
-    pick_phase: PyReadonlyArray1<'py, i64>,
+    event_offsets: Int64Array1<'py>,
+    pick_station: Int64Array1<'py>,
+    pick_phase: Int64Array1<'py>,
     pick_time: PyReadonlyArray1<'py, f64>,
-    pick_weight_code: PyReadonlyArray1<'py, i64>,
+    pick_weight_code: Int64Array1<'py>,
     p_model: &Bound<'py, PyCrustModel>,
     trial_latitude: PyReadonlyArray1<'py, f64>,
     trial_longitude: PyReadonlyArray1<'py, f64>,
     trial_origin_time: PyReadonlyArray1<'py, f64>,
-    station_site: Option<PyReadonlyArray1<'py, i64>>,
+    station_site: Option<Int64Array1<'py>>,
     settings: Option<&Bound<'py, PyDict>>,
 ) -> PyResult<Bound<'py, PyArray1<f64>>> {
     let cfg = config(settings, "trial_datums")?;
     let model = crust_model(p_model, Some(p_model), None, None)?; // (no S is read)
+    let station_site = station_site.map(|a| a.0);
     let stations = Stations {
         latitude: view(&station_latitude, "station_latitude")?,
         longitude: view(&station_longitude, "station_longitude")?,

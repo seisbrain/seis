@@ -108,11 +108,11 @@ fn scan(
     let mut ymax = vec![0.0f64; r.len()];
     // (0: not yet found)
     let mut ends = vec![0.0f64; r.len()];
-    let mut ik = 0usize;
+    let mut ik = 0u64;
     while ends.contains(&0.0) {
         ik += 1;
         if ik as f64 * dk > cross {
-            ik = ik.max((least / dk) as usize);
+            ik = ik.max((least / dk) as u64);
         }
         let k = ik as f64 * dk;
         let size = response_size(&kernel.solve(k), k);
@@ -261,19 +261,21 @@ pub(crate) fn integrate(
         let scale = (f * f + (pi * fi).powi(2)).sqrt() / fcut;
         [0, 1, 2, 3].map(|i| zero[i] + (top[i] - zero[i]) * scale)
     };
-    // The index of the last wavenumber of a distance at the frequency lf.
-    let last = |lf: usize, end: f64| (2 + (end / dk).min(1e15) as usize).min(crossing[lf]);
+    // The index of the last wavenumber of a distance at the frequency lf
+    // (one beyond usize saturates; `count` refuses it).
+    let index = |k: f64| (k / dk).min(1e15) as usize;
+    let last = |lf: usize, end: f64| index(end).saturating_add(2).min(crossing[lf]);
     // The most wavenumbers of each distance at any frequency, if the run is
     // not too large.
     let count = |zero: &[[f64; 4]], top: &[[f64; 4]]| -> Result<Vec<usize>> {
-        let (mut most, mut work) = (vec![2; nr], 0usize);
+        let (mut most, mut work) = (vec![2; nr], 0u64);
         for lf in lf1..nf {
             for ir in 0..nr {
                 let n = last(lf, cutoffs(lf, zero[ir], top[ir])[3]);
                 most[ir] = n.max(most[ir]);
                 // (the nearest distance has the most)
                 let solved = if ir == 0 { s.lp } else { 0 };
-                work = work.saturating_add(n.saturating_mul(1 + solved));
+                work = work.saturating_add((n as u64).saturating_mul(1 + solved as u64));
             }
         }
         let name = "the wavenumbers per frequency (leave out the smallest distances, end the \
@@ -365,7 +367,7 @@ pub(crate) fn integrate(
             .map(|ir| cutoffs(lf, kcut1[ir], kcut2[ir]))
             .collect();
         let nk2: Vec<usize> = kcut.iter().map(|k| last(lf, k[3])).collect();
-        let nk1 = (1 + (kcut[0][0] / dk).min(1e15) as usize).min(nk2[0]);
+        let nk1 = index(kcut[0][0]).saturating_add(1).min(nk2[0]);
         let ik1 = 1.max(nk1.saturating_sub(ndtrans));
         let ik2 = nk2[0] + ndtrans;
         // y[ik][i][source], i: z, (r + t)/2, (-r + t)/2 (volume change is

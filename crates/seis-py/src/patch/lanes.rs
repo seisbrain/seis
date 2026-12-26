@@ -2,14 +2,14 @@
 //! `seis.core._lanes` gives it to the functions on waveforms.
 
 use dasrust::{Coordinate, Label, LabelKind, Labels, Patch, Value};
-use numpy::{IntoPyArray, PyArray1, PyReadonlyArray1};
+use numpy::{IntoPyArray, PyArray1};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
 use super::PyPatch;
 use super::engine::{self, ExactGrid};
 use super::spool::PySpool;
-use crate::common::{Columns, detach_serial, value_error};
+use crate::common::{Columns, Int64Array1, detach_serial, value_error};
 
 /// The dimension of the lags of `Patch.correlate`.
 const LAG: &str = "lag_time";
@@ -146,8 +146,8 @@ impl Grids {
     fn times<'py>(
         &self,
         py: Python<'py>,
-        patch: PyReadonlyArray1<'py, i64>,
-        index: PyReadonlyArray1<'py, i64>,
+        patch: Int64Array1<'py>,
+        index: Int64Array1<'py>,
     ) -> PyResult<Bound<'py, PyArray1<i64>>> {
         let (patch, index) = (patch.as_array(), index.as_array());
         if patch.len() != index.len() {

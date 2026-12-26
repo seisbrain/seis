@@ -107,7 +107,7 @@ pub fn chirp(taps: &[f64], m: usize, period: f64) -> Vec<C> {
 pub fn rotation(m: usize, twice_shift: usize, period: f64) -> Vec<C> {
     let d = 2.0 * period;
     (0..m)
-        .map(|k| turns(frac_div((k * twice_shift) as f64, d)).conj())
+        .map(|k| turns(frac_div(k as f64 * twice_shift as f64, d)).conj())
         .collect()
 }
 

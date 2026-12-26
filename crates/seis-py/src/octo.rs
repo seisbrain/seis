@@ -28,7 +28,9 @@ use seis_octo::{
 
 use crate::common::settings::{apply, dump};
 use crate::common::units::{km, m, to_m};
-use crate::common::{Addresses, columns, detach, functions, same_len, settings, value_error, view};
+use crate::common::{
+    Addresses, Int64Array1, columns, detach, functions, same_len, settings, value_error, view,
+};
 
 /// A 1D travel-time table: P and S first-arrival times (s) on ``nx`` x
 /// ``nz`` nodes spaced ``grid_spacing`` m, by epicentral distance (first axis)
@@ -517,8 +519,8 @@ fn associate<'py>(
     station_y: PyReadonlyArray1<'py, f64>,
     station_depth: PyReadonlyArray1<'py, f64>,
     pick_time: PyReadonlyArray1<'py, f64>,
-    pick_station: PyReadonlyArray1<'py, i64>,
-    pick_phase: PyReadonlyArray1<'py, i64>,
+    pick_station: Int64Array1<'py>,
+    pick_phase: Int64Array1<'py>,
     model: &PyModel,
     xlim: (f64, f64),
     ylim: (f64, f64),

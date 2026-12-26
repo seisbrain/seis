@@ -96,7 +96,7 @@ pub const MAX_WAVENUMBERS: usize = 1 << 20;
 /// times wavenumber samples times sublayers and distances, each frequency
 /// and distance with the samples that it sums. The crate's tests do 2 to 4
 /// million a second on one core, so this is some hours.
-pub const MAX_WORK: usize = 100_000_000_000;
+pub const MAX_WORK: u64 = 100_000_000_000;
 /// The most sublayers a model is divided into. The time of a first arrival
 /// grows with their square, 0.3 s a trace at the limit; ak135, iasp91 and
 /// PREM have up to 1,100 with the default resolution.

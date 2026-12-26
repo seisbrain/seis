@@ -41,8 +41,8 @@ use crate::common::proj::PyProjection;
 use crate::common::settings::{Setting, Settings, apply, dump, expected};
 use crate::common::units::{Metres, km, m, to_m};
 use crate::common::{
-    Addresses, Built, Columns, MAX_ROWS, Strings, Unlocked, columns, detach, detach_serial,
-    functions, limit, same_len, settings, value_error, view,
+    Addresses, Built, Columns, Int64Array1, MAX_ROWS, Strings, Unlocked, columns, detach,
+    detach_serial, functions, limit, same_len, settings, value_error, view,
 };
 
 // ---------------------------------------------------------------- grids
@@ -556,7 +556,7 @@ fn locate<'py>(
     phase: &Bound<'py, PyAny>,
     time: PyReadonlyArray1<'py, f64>,
     error: PyReadonlyArray1<'py, f64>,
-    offsets: PyReadonlyArray1<'py, i64>,
+    offsets: Int64Array1<'py>,
     grid_times: Vec<Bound<'py, PyAny>>,
     grid_station: &Bound<'py, PyAny>,
     grid_phase: &Bound<'py, PyAny>,
@@ -567,7 +567,7 @@ fn locate<'py>(
     search_shape: Vec<i64>,
     search_origin: Vec<f64>,
     search_spacing: Vec<f64>,
-    random_stream: Option<PyReadonlyArray1<'py, i64>>,
+    random_stream: Option<Int64Array1<'py>>,
     grid_angles: Option<Vec<Option<PyReadonlyArray3<'py, f32>>>>,
     projection: Option<PyRef<'py, PyProjection>>,
     delays: Option<Vec<(String, String, f64)>>,
@@ -592,6 +592,7 @@ fn locate<'py>(
     // Picks and events.
     let station = Strings::extract_owned(station, "station")?;
     let phase = Strings::extract_owned(phase, "phase")?;
+    let random_stream = random_stream.map(|a| a.0);
     let mut addresses = Addresses::new(_debug_input_addresses);
     let picks = Picks {
         station: &station,
@@ -864,7 +865,7 @@ fn format_obs(
     phase: &Bound<'_, PyAny>,
     time: PyReadonlyArray1<'_, f64>,
     error: PyReadonlyArray1<'_, f64>,
-    offsets: PyReadonlyArray1<'_, i64>,
+    offsets: Int64Array1<'_>,
     instrument: Option<&Bound<'_, PyAny>>,
     component: Option<&Bound<'_, PyAny>>,
     onset: Option<&Bound<'_, PyAny>>,

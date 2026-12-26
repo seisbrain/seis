@@ -110,7 +110,7 @@ impl Setting for usize {
 /// A seed: a non-negative integer (the message of [`super::count`]).
 impl Setting for u64 {
     fn get(value: &Bound<'_, PyAny>, name: &str) -> PyResult<Self> {
-        Ok(usize::get(value, name)? as u64)
+        count(name, i64::get(value, name)?)
     }
     fn put<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         object(*self, py)

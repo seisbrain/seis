@@ -119,7 +119,10 @@ class TestUnlinkedGroups:
         kind = np.where(a == b, "cc", "ct")
         dt = cc_times.assign(kind=kind)
         _, told = run(hdd, dataset, dt, schedule=schedule(cc=1, ct=0))
-        assert told[sw.PoorFitWarning].startswith("10 event(s)")
+        message = told[sw.PoorFitWarning]
+        assert message.startswith("10 event(s)")
+        named = rank[message.rsplit(": ", 1)[1].split(", ")]  # (five whole pairs)
+        assert (named // 2).value_counts().tolist() == [2] * 5
 
     def test_groups_kept_apart_are_quiet(self, dataset, apart, cc_times):
         for dt, clusters in ((cc_times, 1), (apart, 2)):

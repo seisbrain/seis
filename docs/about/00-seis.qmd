@@ -6,7 +6,7 @@ seis, the Seismology Environment of Integrated Software, is a complete earthquak
 
 ## How it is made
 
-seis is an experimental, agent-driven rewrite of established seismology programs. Each program's algorithm is rewritten in Rust and called from Python through one API on ObsPy objects, pandas tables or numpy arrays. The original programs are not shipped: the wheels are self-contained, with no compiler, Fortran or C binaries needed.
+seis is an experimental, agent-driven rewrite of established seismology programs. Each program's algorithm is rewritten in Rust and called from Python through one API on patches of waveforms, catalogs and inventories (its own or ObsPy's), pandas tables and numpy arrays. The original programs are not shipped: the wheels are self-contained, with no compiler, Fortran or C binaries needed.
 
 Each program's about page says what its rewrite is based on. HypoDD is a clean-room rewrite, because its author asks that modified code not be redistributed: it is written from the published method, with the compiled programs used only as black boxes ([About HypoDD](hypodd.qmd)).
 

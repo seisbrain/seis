@@ -6,7 +6,7 @@
 //! codes as pyarrow strings, dates as lists of nanosecond integers (which
 //! may exceed 64 bits, as ``UTCDateTime._ns`` may) or ``None``.
 
-use numpy::{IntoPyArray, PyReadonlyArray1};
+use numpy::IntoPyArray;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict, PyList};
@@ -17,7 +17,7 @@ use seis_stationxml::model::{Channel, Document as Model, Filter, Stage};
 use seis_stationxml::write::{Epoch, Header, Kept, NewChannel, NewNetwork, NewStation};
 use seis_stationxml::{read, write, write_new as new_document};
 
-use crate::common::{self, Columns, value_error};
+use crate::common::{self, Columns, Int64Array1, value_error};
 
 /// The decoded text of a document.
 enum Text {
@@ -62,7 +62,7 @@ impl Codes {
 }
 
 /// Indices of a document's parts, each below `len` and ascending.
-fn kept(indices: &PyReadonlyArray1<'_, i64>, len: usize, what: &str) -> PyResult<Vec<usize>> {
+fn kept(indices: &Int64Array1<'_>, len: usize, what: &str) -> PyResult<Vec<usize>> {
     let out = indices
         .as_array()
         .iter()
@@ -225,12 +225,12 @@ impl Document {
     fn write<'py>(
         &self,
         py: Python<'py>,
-        networks: Option<PyReadonlyArray1<'_, i64>>,
-        stations: Option<PyReadonlyArray1<'_, i64>>,
-        channels: Option<PyReadonlyArray1<'_, i64>>,
+        networks: Option<Int64Array1<'_>>,
+        stations: Option<Int64Array1<'_>>,
+        channels: Option<Int64Array1<'_>>,
     ) -> PyResult<Bound<'py, PyBytes>> {
         let m = &self.model;
-        let indices = |given: Option<PyReadonlyArray1<'_, i64>>, len: usize, what: &str| {
+        let indices = |given: Option<Int64Array1<'_>>, len: usize, what: &str| {
             given.map_or_else(|| Ok((0..len).collect()), |g| kept(&g, len, what))
         };
         let networks = indices(networks, m.networks.len(), "network")?;
@@ -330,7 +330,7 @@ impl Document {
     fn response_columns<'py>(
         &self,
         py: Python<'py>,
-        channels: PyReadonlyArray1<'_, i64>,
+        channels: Int64Array1<'_>,
         start_stage: Option<i64>,
         end_stage: Option<i64>,
     ) -> PyResult<Bound<'py, PyDict>> {

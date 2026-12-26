@@ -79,7 +79,7 @@ use arrow_data::ffi::FFI_ArrowArray;
 use arrow_schema::DataType;
 use arrow_schema::ffi::FFI_ArrowSchema;
 use ndarray::{ArrayView, ArrayView1, Dimension};
-use numpy::ndarray::{Array as NdArray, Array2};
+use numpy::ndarray::{Array as NdArray, Array2, Ix1};
 use numpy::{
     Element, IntoPyArray, PyArray1, PyArray2, PyArrayDescrMethods, PyArrayMethods, PyReadonlyArray,
     PyReadonlyArray1, PyReadonlyArrayDyn, PyUntypedArray, PyUntypedArrayMethods,
@@ -269,14 +269,53 @@ pub(crate) fn view_opt<'a, T: Element, D: Dimension>(
     array.as_ref().map(|a| view(a, name)).transpose()
 }
 
+/// `obj`, to be read as an array of `T`. numpy's integer for positions, codes
+/// and counts has 32 bits where addresses do (WebAssembly): there an array of
+/// it becomes one of int64 (a copy) where that is asked for.
+pub(crate) fn widened<'py, T: Element>(obj: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+    let (py, int64) = (obj.py(), numpy::dtype::<i64>);
+    if cfg!(target_pointer_width = "32")
+        && numpy::dtype::<T>(py).is_equiv_to(&int64(py))
+        && let Ok(array) = obj.cast::<PyUntypedArray>()
+        && array.dtype().is_equiv_to(&numpy::dtype::<isize>(py))
+    {
+        return obj.call_method1("astype", (int64(py),));
+    }
+    Ok(obj.clone())
+}
+
+/// An int64 array argument, read as [`widened`] gives it: with it a function
+/// takes numpy's own positions, codes and counts on every platform.
+pub(crate) struct Int64Array<'py, D: Dimension>(pub(crate) PyReadonlyArray<'py, i64, D>);
+
+pub(crate) type Int64Array1<'py> = Int64Array<'py, Ix1>;
+
+impl<'py, D: Dimension + 'static> FromPyObject<'_, 'py> for Int64Array<'py, D> {
+    type Error = PyErr;
+
+    fn extract(obj: Borrowed<'_, 'py, PyAny>) -> PyResult<Self> {
+        Ok(Self(widened::<i64>(&obj)?.extract()?))
+    }
+}
+
+impl<'py, D: Dimension> std::ops::Deref for Int64Array<'py, D> {
+    type Target = PyReadonlyArray<'py, i64, D>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
 /// A numpy array argument given as ``PyAny``, with ``ValueError`` naming
 /// the expected dtype and dimension when it has another (pyo3's own
-/// extraction raises ``TypeError``). The array is borrowed, not copied.
+/// extraction raises ``TypeError``). The array is borrowed: no copy but
+/// that of [`widened`].
 pub(crate) fn array_arg<'py, T: Element, D: Dimension>(
     obj: &Bound<'py, PyAny>,
     name: &str,
 ) -> PyResult<PyReadonlyArray<'py, T, D>> {
     let py = obj.py();
+    let obj = &widened::<T>(obj)?;
     let want = numpy::dtype::<T>(py);
     let Ok(untyped) = obj.cast::<PyUntypedArray>() else {
         return Err(PyValueError::new_err(format!(

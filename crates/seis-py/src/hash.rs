@@ -25,8 +25,8 @@ use seis_hash::{
 use crate::common::settings::{Settings, apply, dump};
 use crate::common::units::{Metres, km, km_array, km_bounded, m, to_m};
 use crate::common::{
-    Addresses, Columns, columns, count, detach, detach_serial, functions, settings, value_error,
-    view,
+    Addresses, Columns, Int64Array1, columns, count, detach, detach_serial, functions, settings,
+    value_error, view,
 };
 
 /// A per-event column (m) in km, its length checked first.
@@ -202,11 +202,11 @@ fn focal_mechanisms<'py>(
     py: Python<'py>,
     azimuth: PyReadonlyArray1<'py, f64>,
     distance: PyReadonlyArray1<'py, f64>,
-    polarity: PyReadonlyArray1<'py, i64>,
+    polarity: Int64Array1<'py>,
     impulsive: PyReadonlyArray1<'py, bool>,
-    offsets: PyReadonlyArray1<'py, i64>,
+    offsets: Int64Array1<'py>,
     log_sp_ratio: Option<PyReadonlyArray1<'py, f64>>,
-    random_stream: Option<PyReadonlyArray1<'py, i64>>,
+    random_stream: Option<Int64Array1<'py>>,
     takeoff: Option<PyReadonlyArray1<'py, f64>>,
     azimuth_sigma: Option<PyReadonlyArray1<'py, f64>>,
     takeoff_sigma: Option<PyReadonlyArray1<'py, f64>>,
@@ -217,6 +217,7 @@ fn focal_mechanisms<'py>(
     params: Option<&Bound<'py, PyDict>>,
 ) -> PyResult<Bound<'py, PyDict>> {
     let params = self::params(params, "focal_mechanisms")?;
+    let random_stream = random_stream.map(|a| a.0);
     let mut a = Addresses::new(_debug_input_addresses);
     let azimuth = a.view(&azimuth, "azimuth")?;
     let distance = km_array(a.view(&distance, "distance")?);

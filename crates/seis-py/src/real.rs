@@ -29,8 +29,8 @@ use seis_real::{Config, Model, Phase, Picks, Row, Station, Table, associate as r
 use crate::common::settings::{apply, dump};
 use crate::common::units::{km, m};
 use crate::common::{
-    Addresses, Built, Columns, Strings, detach, detach_with, functions, same_len, settings,
-    value_error, view,
+    Addresses, Built, Columns, Int64Array1, Strings, detach, detach_with, functions, same_len,
+    settings, value_error, view,
 };
 
 /// Metres of one degree of arc (REAL's 111.19 km).
@@ -341,8 +341,8 @@ fn associate<'py>(
     station_longitude: PyReadonlyArray1<'py, f64>,
     station_elevation: PyReadonlyArray1<'py, f64>,
     pick_time: PyReadonlyArray1<'py, f64>,
-    pick_station: PyReadonlyArray1<'py, i64>,
-    pick_phase: PyReadonlyArray1<'py, i64>,
+    pick_station: Int64Array1<'py>,
+    pick_phase: Int64Array1<'py>,
     pick_weight: Option<PyReadonlyArray1<'py, f64>>,
     model: &Bound<'py, PyAny>,
     station_network: Option<&Bound<'py, PyAny>>,

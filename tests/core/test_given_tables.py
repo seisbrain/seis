@@ -380,16 +380,19 @@ def test_a_table_of_seis_or_of_hypodd(tmp_path):
         hypodd.io.write_events(events, io.BytesIO())
 
 
-@pytest.mark.parametrize("missing", ["event_id", "station", "phase_hint", "time"])
-def test_a_table_of_picks_without_a_column(missing):
-    """The error names it: no other table has a column `station` or `phase_hint`."""
-    picks = pd.concat([PICKS, PICKS]).drop(columns=missing)
-    message = f"picks: there is no column {missing}; the columns are {[*picks]}"
+def test_a_table_of_picks_without_station():
+    """The error names it, as no other table has a column `phase_hint`."""
+    picks = pd.concat([PICKS, PICKS])
+    other = picks.drop(columns="station")
+    message = f"picks: there is no column station; the columns are {[*other]}"
     with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
-        core.to_tables(picks)
-    if missing == "station":
-        with pytest.raises(ValueError, match=r"no column phase_hint; is it `phase`\?$"):
-            core.to_tables(picks.rename(columns={"phase_hint": "phase"}))
+        core.to_tables(other)
+    with pytest.raises(ValueError, match=r"no column phase_hint; is it `phase`\?$"):
+        core.to_tables(other.rename(columns={"phase_hint": "phase"}))
+    # All columns with another name are named at once.
+    names = {"event_id": "id", "phase_hint": "phase", "time": "Time"}
+    with pytest.raises(ValueError, match=r"is it `id`, `phase`, `Time`\?$"):
+        core.to_tables(picks.rename(columns=names))
 
 
 def test_stations_whose_codes_are_integers():

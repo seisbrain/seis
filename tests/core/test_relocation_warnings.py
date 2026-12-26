@@ -34,14 +34,16 @@ def cc_times(dataset):
 
 
 def run(program, dataset, dt, catalog=None, **kw):
-    """The relocated catalog, and the warnings by class."""
+    """The relocated catalog, and the warnings by class (one of each)."""
     catalog = dataset.catalog if catalog is None else catalog
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         out = program.relocate(
             catalog, dataset.inventory, dataset.model, differential_times=dt, **kw
         ).catalog
-    return out, {w.category: str(w.message) for w in caught}
+    told = {w.category: str(w.message) for w in caught}
+    assert len(told) == len(caught)
+    return out, told
 
 
 def schedule(cc: float, ct: float) -> pd.DataFrame:

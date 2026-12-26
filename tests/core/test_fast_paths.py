@@ -399,6 +399,7 @@ class TestObsPyMakers:
     def test_new_ids_are_random(self):
         ids = O.new_ids("pick", 500)
         assert len(set(ids)) == 500 and O.new_ids("pick", 0) == []
+        assert not {*ids} & {*O.new_ids("pick", 500)}
         # Any integer counts, as range(n) did.
         assert O.new_ids("pick", -3) == [] and len(O.new_ids("pick", True)) == 1
         for n in (np.int8(4), np.uint8(8), np.int16(1024)):

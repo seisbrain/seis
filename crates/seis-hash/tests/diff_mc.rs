@@ -104,9 +104,13 @@ fn check(name: &str, o: &[OracleOutput], r: &[Vec<EventResult>], fixed: &[EventR
     let rust_noise = diff(t2, t1);
     let df = diff(&rust(fixed), s1);
     let both = |f: &dyn Fn(&Diff) -> f64| (f(&c1) + f(&c2)) / 2.0;
-    // Events with another grade: the mean over all pairs of the oracle's runs,
-    // and over all pairs of a run of the rewrite with one of the oracle.
-    let grades = |a: &[Option<Sol>], b: &[Option<Sol>]| diff(a, b).grades as f64;
+    // Events with another grade, or with one in only one of the two runs: the mean
+    // over all pairs of the oracle's runs, and over all pairs of a run of the
+    // rewrite with one of the oracle.
+    let grades = |a: &[Option<Sol>], b: &[Option<Sol>]| {
+        let d = diff(a, b);
+        (d.grades + d.failures) as f64
+    };
     let mut own = Vec::new();
     for (i, a) in s.iter().enumerate() {
         own.extend(s[..i].iter().map(|b| grades(a, b)));

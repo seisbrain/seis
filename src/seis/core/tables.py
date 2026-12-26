@@ -1147,8 +1147,9 @@ def _by_name(table: pd.DataFrame) -> dict[str, pd.DataFrame]:
     """A DataFrame that is a catalog by itself under the name of its table: picks
     if it has a column ``station`` or ``phase_hint``, else events."""
     marks = ("station", "phase_hint")
-    require_columns(table, (), "picks", marks)
     name = "picks" if {*marks} & {*table} else "events"
+    if name == "events":  # (does one of them have another name?)
+        require_columns(table, (), "picks", marks)
     known = _known_columns(name)
     require_columns(table, _PICKS if name == "picks" else (), name, known)
     # (the user is told, also if seis made it)

@@ -6,6 +6,8 @@
 - A DataFrame or CSV file of picks without the column `station` is an error that says so. It counted as a table of events, with "events has repeated event ids".
 - `seis.pick.trigger()` refuses a `trigger_threshold` above `lta / sta`, the largest value that the ratio can have. It gave an empty table, as for a quiet record.
 - `seis.test.reference.growclust.relocate()` reads the day 32 or 0 that the original GrowClust writes where an origin moves past midnight into another month. It stopped with a `ValueError`.
+- `seis.test.reference.hypodd.relocate()` raises `ProgramError` where the original HypoDD stops because its arrays are too small. It gave the catalog back with no event relocated.
+- New resource ids end in 32 hexadecimal digits without dashes, and take a tenth of the time.
 
 ## 0.0.1 (December 2026)
 

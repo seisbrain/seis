@@ -321,7 +321,7 @@ jobs:
           allow-prereleases: true
           cache: ${{ env.USE_CACHE == 'true' && 'pip' || '' }}
           cache-dependency-path: pyproject.toml
-      # Without the io extra (no 3.15 wheels of h5py and numcodecs yet) the
+      # Without the io extra (no 3.15 wheels of h5py yet) the
       # tests that need it skip; the coverage job runs them on 3.14.
       - name: Install the wheel
         run: |

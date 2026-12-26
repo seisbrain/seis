@@ -14,7 +14,7 @@ This case study was conducted by an AI agent, and its results have not been revi
 <div class="seis-study" data-src="https://seisbrain.github.io/seis_studies/studies/20-wrong-velocity-model/">
 <p class="seis-study-summary">How far off Hypoinverse and NonLinLoc are when the velocity model is wrong, as it always is, and whether their stated errors say so.</p>
 <p><span class="seis-study-programs"><a href="../user-guide/hypoinverse.html">Locate · Hypoinverse</a> <a href="../user-guide/nonlinloc.html">Locate · NonLinLoc</a></span></p>
-<p class="seis-study-meta">A made-up network · seis 0.0.1 (32bcee6), run 2026-12-23 · <a href="https://seisbrain.github.io/seis_studies/studies/20-wrong-velocity-model/">View on its own</a></p>
+<p class="seis-study-meta">A made-up network · seis 0.0.1 (e56d6aa), run 2026-12-25 · <a href="https://seisbrain.github.io/seis_studies/studies/20-wrong-velocity-model/">View on its own</a></p>
 <iframe class="seis-study-frame" src="https://seisbrain.github.io/seis_studies/studies/20-wrong-velocity-model/" title="Synthetic: location with a wrong velocity model"></iframe>
 <p class="seis-study-fallback" hidden></p>
 </div>

@@ -34,7 +34,7 @@ Next: [Key concepts](basics.qmd), then the [Tutorial](workflow.qmd). seis is hig
 
 ## Troubleshooting
 
-- **pip installs seis 0.0.0** and `import seis` fails: 0.0.0 is an old placeholder; ask for `"seis>=0.0.1"`.
+- **pip installs seis 0.0.0** and `import seis` fails: your Python is older than 3.14, and 0.0.0 is an empty placeholder. Take Python 3.14 or newer.
 - **pip starts compiling Rust**: no wheel fits your platform or Python. Use Python 3.14 on Linux, macOS or Windows, or install [rustup](https://rustup.rs) and let pip build it.
 - **Under a limit of the address space** (`ulimit -v`, Grid Engine's `h_vmem`): allow only a few threads with `RAYON_NUM_THREADS`, and set `MIMALLOC_ARENA_RESERVE=65536`.
 - **Latest code**: `pip install git+https://github.com/seisbrain/seis` (needs [rustup](https://rustup.rs)).

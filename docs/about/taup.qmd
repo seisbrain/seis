@@ -57,7 +57,7 @@ The full list, with the original locations and tests, is in [PORTING.md](https:/
 
 ## Performance
 
-In the [benchmark](../benchmarks/taup.qmd) against ObsPy 1.5.2, all arrivals of P and S on a grid of 1000 distances by 100 source depths take 0.37 s on 16 threads and 3.0 s on one, against 837 s for ObsPy, which depth-corrects its model once per depth and computes one query at a time. Building a model from its file takes 22 ms against ObsPy's 0.70 s. ObsPy is faster to get a bundled model ready, as it loads one it ships prebuilt: 6 ms against the 22 ms that seis takes to build it on first use, once per process.
+In the [benchmark](../benchmarks/taup.qmd) against ObsPy 1.5.2, all arrivals of P and S on a grid of 1000 distances by 100 source depths take 0.38 s on 16 threads and 3.1 s on one, against 834 s for ObsPy, which depth-corrects its model once per depth and computes one query at a time. Building a model from its file takes 22 ms against ObsPy's 0.71 s. ObsPy is faster to get a bundled model ready, as it loads one it ships prebuilt: 6 ms against the 23 ms that seis takes to build it on first use, once per process.
 
 ## Licence and attribution
 

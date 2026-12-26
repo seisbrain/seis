@@ -211,7 +211,7 @@ class _View:
         """The objects of a list attribute (of rows that are there), and how many
         each object holds."""
         starts, counts = self.t[attr]
-        s, n = starts[self.rows], counts[self.rows]
+        s, n = starts[self.rows], counts[self.rows].astype(np.intp, copy=False)
         rows = np.repeat(s - np.cumsum(n) + n, n) + np.arange(n.sum())
         return _View(self.b, self.kinds[attr][1], rows), n
 

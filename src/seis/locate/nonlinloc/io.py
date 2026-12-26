@@ -269,6 +269,7 @@ def _events(files: list[dict], exclude: list[tuple[str, str]]) -> T.EventTables:
         dtype="str",
     )
     counts = np.concatenate([np.diff(d["offsets"]) for d in files])
+    counts = counts.astype(np.intp, copy=False)
     d = {
         name: np.concatenate([np.asarray(f[name]) for f in files])
         for name in files[0]

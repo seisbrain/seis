@@ -702,9 +702,9 @@ impl Strings {
     }
 }
 
-/// A non-negative count from Python as ``usize``.
-pub(crate) fn count(name: &str, v: i64) -> PyResult<usize> {
-    usize::try_from(v)
+/// A non-negative count from Python as ``usize``, or a seed as ``u64``.
+pub(crate) fn count<T: TryFrom<i64>>(name: &str, v: i64) -> PyResult<T> {
+    T::try_from(v)
         .map_err(|_| PyValueError::new_err(format!("{name}: must not be negative, got {v}")))
 }
 

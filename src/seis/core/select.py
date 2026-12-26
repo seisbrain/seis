@@ -662,8 +662,9 @@ def located_picks(tables, stations: StationsLike, *, phases=("P", "S")) -> Locat
         Every pick of the phases, in event order.
     """
     picks = phase_picks(tables, phases, arrivals=False)
-    picks["event"] = pd.Index(tables.events["event_id"]).get_indexer(picks["event_id"])
-    picks = picks.assign(listed=np.arange(len(picks)))
+    event = pd.Index(tables.events["event_id"]).get_indexer(picks["event_id"])
+    listed = np.arange(len(picks), dtype=np.int64)
+    picks = picks.assign(event=event.astype(np.int64), listed=listed)
     picks = picks.iloc[np.argsort(picks["event"].to_numpy(), kind="stable")]
     lookup = StationLookup(stations)
     receiver = lookup.resolve(picks, picks["time"])

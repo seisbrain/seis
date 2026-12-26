@@ -552,7 +552,7 @@ def _run(
     )
     events = pd.DataFrame(
         {
-            "idx": np.arange(len(out["time"])),
+            "idx": np.arange(len(out["time"]), dtype=np.int64),
             "time": out["time"],
             "x": out["x"],
             "y": out["y"],
@@ -1087,7 +1087,7 @@ class OctoAssociator:
         assoc, loc = self._models(stations)
         events, assignments = _run(picks, stations, assoc, loc, passes[0])
         picks_org = picks.copy(deep=False)
-        picks_org["idx"] = np.arange(len(picks_org))
+        picks_org["idx"] = np.arange(len(picks_org), dtype=np.int64)
         if iterations > 0:
             settings = passes[1]
             for i in range(iterations):

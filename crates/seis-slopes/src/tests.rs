@@ -310,6 +310,10 @@ fn a_narrow_range_has_a_slope_within_it() {
 fn parameters_are_checked() {
     let data = plane(9, 100, 0.0);
     let message = |p: Params| local_slopes(data.view(), &p).unwrap_err().to_string();
+    let too_many = format!(
+        "the number of slopes: must be at most 10000, got {}",
+        usize::MAX
+    );
     for (p, text) in [
         (
             Params {
@@ -379,7 +383,7 @@ fn parameters_are_checked() {
                 slope_max: 1e300,
                 ..PARAMS
             },
-            "the number of slopes: must be at most 10000, got 18446744073709551615",
+            &too_many,
         ),
     ] {
         assert_eq!(message(p), text);
@@ -391,10 +395,14 @@ fn parameters_are_checked() {
 
 #[test]
 fn a_scan_that_would_not_end_is_refused() {
-    // one number, claimed as 1e11 samples
+    // one number, claimed as 1e9 samples
     let one = ndarray::arr0(1.0);
-    let huge = one.broadcast((1_000_000, 100_000)).unwrap();
-    let error = local_slopes(huge, &PARAMS).unwrap_err();
+    let huge = one.broadcast((10_000, 100_000)).unwrap();
+    let wide = Params {
+        window_channels: 99,
+        ..PARAMS
+    };
+    let error = local_slopes(huge, &wide).unwrap_err();
     assert!(error.rule.starts_with("must be at most"), "{error}");
 }
 

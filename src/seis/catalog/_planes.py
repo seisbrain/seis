@@ -240,7 +240,7 @@ def fault_planes(
 
     What the location errors add to the scatter of the events is taken off before
     a plane is fitted, so they must be those of the events relative to each
-    other. A fault narrower than about 3.5 depth errors isn't returned, as events
+    other. A fault narrower than about 3.5 depth errors can be missed, as events
     along a line look the same.
 
     Parameters

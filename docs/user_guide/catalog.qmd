@@ -558,7 +558,7 @@ plt.show()
 
 **Location errors.** What they add to the scatter of the events is taken off before a plane is fitted ([numbers](../about/catalog.qmd#depth-errors)). So give those of the events relative to each other, not of where the whole group lies. If depth errors are stated too small, the dip is too steep. If they are stated too large, narrow faults are missed.
 
-**What is missed.** A fault that is not in the table can still be there. How many are found depends on the errors of location ([numbers](../about/catalog.qmd#known-faults)). One narrower than about 3.5 depth errors isn't returned, as the errors alone spread events along a line that far. Three options change how many are found:
+**What is missed.** A fault that is not in the table can still be there. How many are found depends on the errors of location ([numbers](../about/catalog.qmd#known-faults)). One narrower than about 3.5 depth errors can be missed, as the errors alone spread events along a line that far. Three options change how many are found:
 
 | Option | Default | |
 |---|---|---|

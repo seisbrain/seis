@@ -429,6 +429,14 @@ def test_stretching_matches_seisdvv(oracle, k):
         assert ours["dvv_error"][row] == pytest.approx(rescaled, rel=1e-9)
 
 
+def test_the_original_refuses_an_unknown_option():
+    """It would run with the default instead."""
+    job = dict(method="mwcs", reference=np.ones(9), current=np.ones((1, 9)))
+    job |= dict(sampling_rate=FS, start_lag=0.0, params=dict(freqmin=1.0))
+    with pytest.raises(TypeError, match="takes no option freqmin"):
+        ref.run([job])
+
+
 @pytest.mark.parametrize("method", ["stretching", "mwcs", "wcc", "dtw"])
 def test_both_recover_the_truth(oracle, method):
     # On the clean coda both are close to the dv/v put in.

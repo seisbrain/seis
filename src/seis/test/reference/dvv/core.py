@@ -83,6 +83,8 @@ def segments(n, sampling_rate, start_lag, lag_window, side) -> np.ndarray:
 def _params(
     method: str, n, sampling_rate, start_lag, params
 ) -> tuple[dict, np.ndarray]:
+    if unknown := sorted({*params} - {*DEFAULTS[method]}):
+        raise TypeError(f"{method} takes no option {', '.join(unknown)}")
     p: dict = {**DEFAULTS[method], **params}
     lo, hi = (float(v) for v in p.pop("lag_window"))
     seg = segments(n, sampling_rate, start_lag, (lo, hi), p["side"])

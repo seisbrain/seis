@@ -183,27 +183,40 @@ def test_depths_less_sure_than_epicentres(dip, width, error):
         rng = np.random.default_rng(seed)
         points = on_fault(rng, 300, 45.0 * seed, dip, width, width)
         points += rng.normal(size=points.shape) * [5.0, 5.0, error]
-        planes, _ = catalog.fault_planes(
+        planes, members = catalog.fault_planes(
             {"events": located(points)}, n_trials=100, **stated
         )
         assert len(planes) == 1
+        on = points[members["plane_id"] == 0]
+        across = on @ normal(*planes[["strike", "dip"]].to_numpy()[0])
+        assert planes["thickness"][0] == pytest.approx(across.std(), rel=1e-3)
         away = off(planes, 45.0 * seed, dip)
         found.append(planes.assign(held=away <= planes["normal_uncertainty"]))
     found = pd.concat(found)
     assert found["dip"].median() == pytest.approx(dip, abs=2.0)
     assert found["width"].median() == pytest.approx(width, rel=0.08)
+    # (14 for the first fault if a trial takes the errors off only once.)
+    assert found["normal_uncertainty"].median() < 8.0
     assert found["held"].sum() >= 7
 
 
-@pytest.mark.parametrize("n", [50, 300])
 @pytest.mark.parametrize("plunge", [0.0, 20.0])
-@pytest.mark.parametrize("error", [15.0, 32.0])
-def test_a_line_with_unsure_depths(n, plunge, error):
+@pytest.mark.parametrize(
+    ("n", "length", "error"),
+    [
+        (50, 400, 15.0),
+        (50, 400, 32.0),
+        (300, 400, 15.0),
+        (300, 400, 32.0),
+        (30, 200, 100.0),  # The errors spread these farther than the line does.
+    ],
+)
+def test_a_line_with_unsure_depths(n, length, error, plunge):
     """Its events are above each other by their errors only."""
-    rng = np.random.default_rng(9)
+    rng = np.random.default_rng(19)
     down = np.radians(plunge)
     along = np.array([np.cos(down), 0.0, -np.sin(down)])
-    points = rng.uniform(-200, 200, (n, 1)) * along
+    points = rng.uniform(-length / 2, length / 2, (n, 1)) * along
     points += rng.normal(size=points.shape) * [5.0, 5.0, error]
     planes, members = catalog.fault_planes(
         {"events": located(points)},

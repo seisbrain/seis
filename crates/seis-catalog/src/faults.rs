@@ -233,7 +233,7 @@ fn product(x: &Vec3, matrix: &[Vec3; 3], y: &Vec3) -> f64 {
 
 /// What the location errors have added to the covariance `located` of events:
 /// all of `errors`, or as much as leaves no variance below 0. So errors that
-/// are stated too large don't turn a plane.
+/// are all too large by the same factor don't turn a thin plane.
 fn added(located: &[Vec3; 3], errors: &[Vec3; 3]) -> [Vec3; 3] {
     // The most that the errors have of the variance in any direction.
     let (values, vectors) = axes(located);
@@ -348,10 +348,11 @@ fn trial(
 /// not of it. All events that are dense enough can be one cluster, too.
 ///
 /// The plane of a cluster is that of the covariance of its events less the mean
-/// covariance of their location errors. Clusters that are no wider than their
-/// errors make them, such as events along a line, are no planes.
+/// covariance of their location errors. Clusters that are no longer or no wider
+/// than their errors make them, such as events along a line, are no planes.
 ///
-/// The order of the events doesn't matter.
+/// The order of the events doesn't matter, but for those of the same place and
+/// time.
 pub fn fault_planes(events: &Events, params: &Params) -> Result<FaultPlanes> {
     params.validate()?;
     // The random numbers are drawn for the events in an order that is made
@@ -390,11 +391,12 @@ pub fn fault_planes(events: &Events, params: &Params) -> Result<FaultPlanes> {
         let errors = search.errors(group.iter().map(|&i| &catalog[i]), 1.0);
         let added = added(&located, &errors);
         let (_, small, middle) = scatter.plane();
-        // Events along a line are spread to its sides by their errors only.
-        let (_, [_, side, _]) = axes(&less(&located, &added));
-        let [spread, error] = [&located, &errors].map(|matrix| product(&side, matrix, &side));
-        let is_plane = middle > params.min_planarity * small && spread > 2.0 * error;
-        is_plane.then_some((group, scatter, added))
+        let ([rest, ..], [normal, sides @ ..]) = axes(&less(&located, &added));
+        // Events along a line are spread to its sides by their errors only. (If
+        // that is farther than the line is long, their axis is the longest.)
+        let wide = |x: &Vec3| product(x, &located, x) > 2.0 * product(x, &errors, x);
+        let is_plane = middle > params.min_planarity * small && sides.iter().all(wide);
+        is_plane.then_some((group, scatter, added, middle / small, rest, normal))
     };
     let mut flat: Vec<_> = search.groups(&at).into_iter().filter_map(plane).collect();
     flat.sort_by_key(|(group, ..)| (std::cmp::Reverse(group.len()), group[0]));
@@ -428,7 +430,7 @@ pub fn fault_planes(events: &Events, params: &Params) -> Result<FaultPlanes> {
         membership: vec![f64::NAN; catalog.len()],
         ..FaultPlanes::default()
     };
-    for ((group, scatter, added), normals) in flat.iter().zip(&normals) {
+    for ((group, scatter, added, planarity, rest, normal), normals) in flat.iter().zip(&normals) {
         let fraction = normals.len() as f64 / params.n_trials as f64;
         if fraction < params.min_plane_fraction {
             continue;
@@ -438,16 +440,14 @@ pub fn fault_planes(events: &Events, params: &Params) -> Result<FaultPlanes> {
             let [drawn, member] = counts[i].each_ref().map(|n| f64::from(n.load(Relaxed)));
             out.membership[rows[i]] = member / drawn;
         }
-        let (_, small, middle) = scatter.plane();
-        let ([rest, ..], [normal, ..]) = axes(&less(&scatter.covariance(), added));
         let mean = scatter.mean();
         let mean = [0, 1, 2].map(|k| at[group[0]][k] + mean[k]);
         let [latitude, longitude, depth] = geographic(mean);
         let local = local_axes(latitude, longitude);
-        let [strike, dip] = strike_and_dip(&normal, &local);
+        let [strike, dip] = strike_and_dip(normal, &local);
         let (sin, cos) = strike.to_radians().sin_cos();
         let along = [0, 1, 2].map(|k| sin * local[0][k] + cos * local[1][k]);
-        let down = cross(&along, &normal);
+        let down = cross(&along, normal);
         let of_errors = |direction: &Vec3| product(direction, added, direction);
         let side = |direction: &Vec3| {
             let of = |&i: &usize| dot(&[0, 1, 2].map(|k| at[i][k] - mean[k]), direction);
@@ -464,12 +464,12 @@ pub fn fault_planes(events: &Events, params: &Params) -> Result<FaultPlanes> {
         out.length.push(1000.0 * side(&along));
         out.width.push(1000.0 * side(&down));
         out.n_events.push(group.len() as i64);
-        out.planarity.push(middle / small);
-        let located = (rest + of_errors(&normal)).max(0.0);
+        out.planarity.push(*planarity);
+        let located = (rest + of_errors(normal)).max(0.0);
         let mean_square = located * (1.0 - 1.0 / group.len() as f64);
         out.thickness.push(1000.0 * mean_square.sqrt());
         out.normal_uncertainty
-            .push(cone(normals.iter().copied(), &normal, CONFIDENCE_LEVEL));
+            .push(cone(normals.iter().copied(), normal, CONFIDENCE_LEVEL));
         out.plane_fraction.push(fraction);
     }
     Ok(out)

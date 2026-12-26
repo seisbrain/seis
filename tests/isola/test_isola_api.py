@@ -670,11 +670,12 @@ def test_store_beyond_hspec96s_limit(monkeypatch):
     from seis.synthetic import hspec96
 
     def refuse(*args, **kwargs):
-        raise ValueError("the request needs about 2e11 wavenumber evaluations")
+        raise ValueError("the request needs 2e11 evaluations: lower max_frequency")
 
     stream = dataset().stream  # (made with hspec96)
     monkeypatch.setattr(hspec96.core, "_compute", refuse)
-    with pytest.raises(GreensStoreError, match=r"isola-test/0.*XX\.A.*2e11.*store="):
+    match = r"isola-test/0.*XX\.A.*2e11 evaluations: lower frequency_max;.*store="
+    with pytest.raises(GreensStoreError, match=match):
         isola.moment_tensors(catalog(), STATIONS, MODEL, stream, **quick())
 
 

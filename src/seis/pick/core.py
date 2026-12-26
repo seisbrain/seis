@@ -226,8 +226,9 @@ def trigger(
     from seis import examples, pick
 
     waveforms = examples.make_source().waveforms
-    picks = pick.trigger(waveforms, method="classic", trigger_threshold=5.0)
-    picks = pick.refine(waveforms, picks)  # the picks of a trigger come late
+    band = waveforms.detrend("time").pass_filter(time=(2.0, 20.0), zerophase=False)
+    picks = pick.trigger(band, method="classic", trigger_threshold=5.0)
+    picks = pick.refine(band, picks)  # the picks of a trigger come late
     ```
     """
     lanes, r, hints = _picked(_pick.trigger, **locals())
@@ -435,10 +436,10 @@ def ar_aic(
     s_window: float = 0.2,
 ) -> pd.DataFrame:
     """
-    Pick one P and one S on the three components of each station (AR-AIC).
+    Pick at most one P and one S on the components of each station (AR-AIC).
 
     The picker is that of Akazawa (2004) and Leonard & Kennett (1999). However
-    long a record is, it gives one P and one S: cut windows around the events
+    long a record is, it gives at most one of each: cut windows around the events
     first. ObsPy's ``ar_pick``, which `seis.pick.legacy.ar_aic()` gives, uses
     each sample in its own prediction and drops picks whose criterion is not
     negative, so some of its picks differ.
@@ -450,7 +451,9 @@ def ar_aic(
         channels ``Z``, ``N`` and ``E`` (or ``Z``, ``1`` and ``2``) at one
         sampling rate; one without is left out with a warning.
     frequency_min, frequency_max : float, default 1.0 and 15.0
-        Corners of the band-pass (Hz) for the first search.
+        Corners of the band-pass (Hz) for the first search of P and for S. The
+        onset of P is then found on the records as given: filter low-frequency
+        noise out first.
     p_lta, p_sta, s_lta, s_sta : float, default 1.0, 0.1, 4.0 and 1.0
         Long and short window (s) of the search for P and for S.
     p_order, s_order : int, default 2 and 6
@@ -469,7 +472,9 @@ def ar_aic(
     ```python
     from seis import examples, pick
 
-    picks = pick.ar_aic(examples.make_source().waveforms)
+    waveforms = examples.make_source().waveforms
+    band = waveforms.detrend("time").pass_filter(time=(2.0, 20.0), zerophase=False)
+    picks = pick.ar_aic(band)
     ```
     """
     return _ar_aic(**locals())
@@ -521,9 +526,10 @@ def refine(
     Move picks to the onset, where noise becomes signal (Maeda, 1985).
 
     Useful after a trigger, which comes late: the window around each pick is
-    split where the two parts differ most in their variance. Give the raw
-    records, as a filter delays the onset or hides the first motion. It suits
-    sharp onsets: a good pick of an emergent one moves late.
+    split where the two parts differ most in their variance. Give filtered
+    records, such as those that you picked on: on raw ones it can take a swing of
+    low-frequency noise for the onset. It suits sharp onsets: a good pick of an
+    emergent one moves late.
 
     Parameters
     ----------
@@ -549,7 +555,8 @@ def refine(
     from seis import examples, pick
 
     waveforms = examples.make_source().waveforms
-    picks = pick.refine(waveforms, pick.trigger(waveforms))
+    band = waveforms.detrend("time").pass_filter(time=(2.0, 20.0), zerophase=False)
+    picks = pick.refine(band, pick.trigger(band))
     ```
 
     Which channel a pick is refined on is in the
@@ -611,14 +618,15 @@ def polarity(
 
     Each is measured on the vertical channel of its station. A pick that comes
     after the first motion gets the polarity of a later swing, often the wrong
-    one. So do all picks on records without their low frequencies: refine picks
-    (`refine()`) and measure polarities on the raw records. The picks of
-    `trigger()`, which come late, are left as they are until they are refined.
+    one: refine the picks of a picker first (`refine()`), on the same records. A
+    high-pass near the frequency of the waves turns polarities too: filter no
+    more than low-frequency noise demands. The picks of `trigger()`, which come
+    late, are left as they are until they are refined.
 
     Parameters
     ----------
     waveforms : obspy.Stream, Patch or Spool
-        The raw waveforms, positive up: anything `seis.spool()` reads.
+        The waveforms, positive up: anything `seis.spool()` reads.
     picks : path, Catalog, Event, EventTables or pandas.DataFrame
         A catalog or event of any kind, or a pick table with ``network``,
         ``station``, ``time`` and ``phase_hint``.
@@ -659,8 +667,9 @@ def polarity(
     from seis import examples, pick
 
     waveforms = examples.make_source().waveforms
-    picks = pick.refine(waveforms, pick.filterpicker(waveforms))
-    picks = pick.polarity(waveforms, picks, overwrite=True)
+    band = waveforms.detrend("time").pass_filter(time=(2.0, 20.0), zerophase=False)
+    picks = pick.refine(band, pick.filterpicker(band))
+    picks = pick.polarity(band, picks, overwrite=True)
     ```
 
     More in the [guide](../user-guide/pick.qmd#polarities) and in

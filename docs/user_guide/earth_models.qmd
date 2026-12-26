@@ -59,7 +59,7 @@ block = seis.GridModel(
 ```
 
 - **Depth** is in metres below sea level, so it is negative in a hill. A section's `interfaces=` bend the deeper layers as `surface=` bends the ground. `x` is metres along the line of a section; in a grid, `x` and `y` are metres east and north on a map projection.
-- **Flat models have no end:** the first layer reaches up to the highest station, the last one down. Green's functions, ISOLA and TauP set the top of the model at each station's ground, or at `datum=`, and in HypoDD the first top is the surface ([all programs](../about/conventions.qmd#datum)). A section ends at its surface, a grid at its sides.
+- **Flat models have no end:** the first layer reaches up to the highest station, the last one down. Green's functions, ISOLA and TauP set the top of the model at each station's ground, or at `datum=` (ISOLA: `settings={"datum": ...}`), and in HypoDD the first top is the surface ([all programs](../about/conventions.qmd#datum)). A section ends at its surface, a grid at its sides.
 - **At a boundary the deeper side counts.** In a grid, a value holds for the cell that begins at its node.
 
 Velocities in km/s are an error. Depths in km can't be told from thin layers: where all lie within 100 m of sea level, the programs that work with earthquakes warn, and the others take them as soil.

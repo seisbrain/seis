@@ -78,7 +78,7 @@ len(dt)
 | `start_from` | `"catalog"` | Start from the locations of the `"catalog"`, or from the `"centroid"` of each cluster. |
 | `max_station_distance` | 150000 | Farthest station (m) that is used, from the mean epicenter of all events of the catalog, whatever their cluster. |
 
-**The model** is one of [layers](earth_models.qmd); cut gradients into some with `model.to_layers(step=250)`. **Its first `depth_min`** is HypoDD's surface: an event above it is not relocated, and a station below it is raised to it, with an `AdjustedWarning`. To stations above it the first layer goes on up. So write it above the events and at or below the lowest station, a borehole sensor included. A surface 1000 m above the stations put the depths of a made-up cluster 37 % too far apart.
+**The model** is one of [layers](earth_models.qmd); cut gradients into some with `model.to_layers(step=250)`. **Its first `depth_min`** is the surface: an event that moves above it is left out, and a station below it is raised to it, with an `AdjustedWarning`. To stations above it the first layer goes on up. So write it above the events and at or below the lowest station, a borehole sensor included. A surface 1000 m above the stations put the depths of a made-up cluster 37 % too far apart.
 
 ### The schedule {#the-schedule}
 
@@ -107,7 +107,7 @@ hdd.SCHEDULE.assign(weight_ct_s=0.5)  # the same value in every set
 
 ### More than 200 events {#large-clusters}
 
-The time of SVD grows with the cube of the number of events (a minute or so for 200), so a cluster of more than 200 needs `solver="lsqr"`. It gives no uncertainties, and its damping has to be chosen: set it so that the condition number, which is in the comment of each relocated origin, is between about 40 and 80, as HypoDD's user guide advises [@waldhauser2001]; more damping lowers it. The default of 70 is too much for a small cluster and holds its events near where they started: for 12 made-up events it gave a condition number of 6 and depths 1300 m off, and a damping of 10 one of 38 and 100 m.
+The time of SVD grows with the cube of the number of events (a minute or so for 200), so a cluster of more than 200 needs `solver="lsqr"`. It gives no uncertainties, and its damping has to be chosen: set it so that the condition number, which is in the comment of each relocated origin, is between about 40 and 80, as HypoDD's user guide advises [@waldhauser2001]; more damping lowers it. The default of 70 is too much for a small cluster and holds its events near where they started: for the events of the example it gives a condition number of 6 and depths 1.8 km off within the cluster (median), and a damping of 10, as below, one of 35 and 60 m.
 
 ```{python}
 out = hdd.relocate(
@@ -123,7 +123,7 @@ print(out.origins.query("preferred").iloc[0].comments[0])
 - **Not relocated:** the event keeps its origins and has a comment of its own that gives the reason (code below); events without a complete origin are unchanged, and so is the catalog without any differential times, with a `LocationFailedWarning`. If many are "relocated above the surface", check the starting depths and the velocity model, and try `solver="lsqr"`: its damping makes the changes smaller, and SVD has none.
 - **Places are good within a cluster, not as a whole.** Absolute positions, depths above all, stay about as wrong as those you start from. SVD holds the mean of all its events nearly in place, so one event that goes off by kilometres, before a `max_residual` of the schedule removes its times, pushes the others the other way, and they stay there. The warning about the event that went off says how far the others moved: if that is more than your catalog can be off, leave the event out and run again.
 - **Uncertainties:** 95%, relative to the cluster, with `solver="svd"` only: the ellipse in `max_horizontal_uncertainty`, `min_horizontal_uncertainty` and `azimuth_max_horizontal_uncertainty` (the first also in `horizontal_uncertainty`, which every program has), then `depth_uncertainty` and `time_uncertainty`. `latitude_uncertainty` and `longitude_uncertainty` are empty. There is none where the times are no more than the unknowns or fit exactly.
-- **The uncertainties are usually much too small:** they count every pair as independent, though pairs share picks, and leave out the error of the velocity model. In made-up clusters with the right model, the 95% held the true relative depth of only 43% of the events. For the model, relocate again with velocities 5% higher and lower and another Vp/Vs, and do not read what changes.
+- **The uncertainties are usually much too small:** they count every pair as independent, though pairs share picks, and leave out the error of the velocity model. In made-up clusters with the right model, the 95% held the true relative depth of only 43% of the events. For the model, relocate again with another model of the region, with velocities 5% higher and lower and with another Vp/Vs, and distrust what changes. The 5% do not show layers of the wrong shape: in four of five [made-up swarms](../case-studies/synthetic-swarm.qmd) they changed the dip of a fault by 0.1° at most, while the model made it 4 to 6° too flat.
 - **Depths just under a layer top:** an event that comes to lie a few tens of metres under a layer top can jump by kilometres, in hypoDD too; do not use its depth ([About HypoDD](../about/hypodd.qmd#validation)).
 - **Arrivals:** the new origin carries the arrivals of the origin it started from (picks, phases, weights; distances and azimuths from the new epicentre), without takeoff angles: for mechanisms give HASH `stations` and a `velocity_model`.
 - **[Warnings](basics.qmd#warnings):** `EventSkippedWarning`, `PickSkippedWarning`, `DuplicatePickWarning`, `MissingStationWarning`, `DataSkippedWarning`, `PoorFitWarning`, `LocationFailedWarning` (not relocated), and `AdjustedWarning`.
@@ -198,7 +198,7 @@ hdd.io.write_hypodd_inp(
 )
 ```
 
-`write_hypodd_inp` has the options, `schedule` and `settings` of `relocate`; `hdd.io.write_dt_cc` writes the cross-correlation times of a table (`data="both"` for both kinds). The files have no networks, so station codes must differ, and hypoDD's surface is depth 0, not the top of the model.
+`write_hypodd_inp` has the options, `schedule` and `settings` of `relocate`, and `data="ct"`, `"cc"` or `"both"` for the kinds of times; `hdd.io.write_dt_cc` writes the cross-correlation times of a table. The files have no networks, so station codes must differ, and the original's surface is depth 0, wherever your model starts.
 
 ## Coming from HypoDD
 
@@ -215,6 +215,6 @@ All differences: [About HypoDD](../about/hypodd.qmd#differences-from-the-origina
 
 ## Settings {#settings}
 
-The API reference of [`hdd.relocate`](../reference/locate.hypodd.relocate.qmd) and [`hdd.ph2dt_differential_times`](../reference/locate.hypodd.ph2dt_differential_times.qmd) says what each of their settings does, with its default and unit. Give only those you change, or a copy of `hdd.SETTINGS` with your changes: a wrong name is an error, and so is a setting that you change and the run doesn't use.
+Every setting with its default: `hdd.SETTINGS`, explained in the reference of [`hdd.relocate`](../reference/locate.hypodd.relocate.qmd) and [`hdd.ph2dt_differential_times`](../reference/locate.hypodd.ph2dt_differential_times.qmd).
 
 ## References

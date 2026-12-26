@@ -52,9 +52,8 @@ Files too: `nll.locate("picks.xml", "stations.xml", "model.csv")`. The model may
 
 - **`depth_uncertainty`** is the best sign, then the distance to the nearest station: with velocities 5 % too high the median depth error was 0.6 km for events deeper than their nearest station is far, and 3.7 km where that station was over four times as far. The RMS says nothing about the depth.
 - **At the top of the search,** 1 to 2 km above the highest station (with a 3D model, its top; with your own grids, never above theirs), a depth is a bound and not a measurement. Where it cannot be told from the top, the origin's comment says "the depth is not resolved: it may be at the top of the search". With velocities 5 % too high, the median depth error of these events was 5.1 km, and 0.9 km of the others. Many such events point to a model that is too fast or has its depths in km, or to missing `delays`.
-- **Under flat ground** a place in the air fits as well as its mirror image below: of 36 events 300 to 1000 m under a plateau 18 came to lie at the height of the stations or above it, up to 1.7 km off. With `search_spacing=250` in the [settings](#settings) the search ends nearer above the stations: 10 did, up to 0.9 km off. Read such a depth as "near the ground".
-- **Two places can fit.** An earthquake at La Habra, California, with 8 picks got a depth of 1.7 ± 7.1 km: 73 % of its [samples](#samples) lie about 2 km deep, the others 7 km farther north and 17 km deep. The origin shows only one of the two.
-- **By the search alone** a place moves: with another `margin`, by 10 to 50 m across for ordinary events (medians of three data sets), much less than their uncertainty. `max_num_nodes=100000` in the [settings](#settings) makes that a third less and takes four to five times as long.
+- **Under flat ground** a place in the air fits as well as its mirror image below ([numbers](../about/nonlinloc.qmd#limits)). With `search_spacing=250` in the [settings](#settings) the search ends nearer above the stations. Read a depth at their height or above it as "near the ground".
+- **Two places can fit.** The origin shows only one of them, the [samples](#samples) both.
 - **Station elevations in km** give hardly a sign: the depths are too large by as much as the stations are high.
 
 ```{python}
@@ -81,11 +80,11 @@ Give station delays as `delays`, measured on [station residuals](hypoinverse.qmd
 
 A wrong pick has a large `time_residual` and a `time_weight` near 0 in `arrivals`; [list them](hypoinverse.qmd#find-outliers), as a wrong pick or phase is best corrected.
 
-A `PoorFitWarning` names events whose RMS is over 3 times the errors of the picks and of the model. For all events, it points to the model, its units (m/s), the stations' coordinates or the clock; for a few, to wrong picks or to places [outside the network](#outside-the-grid). The EDT methods may have located an event well in spite of its wrong picks.
+A `PoorFitWarning` names events whose RMS is over 3 times the errors of the picks and of the model. For all events, it points to the model, its units (m/s), the stations' coordinates or the clock; for a few, to wrong picks or to places [outside the network](#outside-the-grid). The default method may have located an event well in spite of its wrong picks.
 
 ## Locate events outside the network {#outside-the-grid}
 
-The search covers the stations and `margin` around them. An event outside cannot be found there. It is either rejected, and `LocationFailedWarning` names the side of the search (in a projection turned against north, the end of its x or y axis), or gets a wrong place inside with a small ellipse. Of 200 made-up events 60 to 110 km from the middle of a network, 101 were rejected and 99 placed, a median of 41 km wrong with a semi-major axis of 7 km; a `PoorFitWarning` named 82 of these. With `margin=100000` all were located and the epicentres were good to 0.9 km (median), but one depth in ten was over 5 km wrong: no station is near.
+The search covers the stations and `margin` around them. An event outside cannot be found there. It is either rejected, and `LocationFailedWarning` names the side of the search (in a projection turned against north, the end of its x or y axis), or gets a wrong place inside with a small ellipse, mostly with a `PoorFitWarning`. A larger `margin`, such as 100000, finds its epicentre, but its depth can be kilometres wrong, as no station is near ([numbers](../about/nonlinloc.qmd#differences-from-the-original)).
 
 With P picks alone the model error, which grows with the travel time, pulls such events towards the network: by 7 km at 25 km beyond the last station, and by 17 km with `model_uncertainty=(0.05, 0.1, 2.0)`. A constant error does not: `(0.0, 0.05, 0.05)`.
 
@@ -124,7 +123,7 @@ for name, events in {"samples": places, "most probable": best}.items():
 | `depth_max` | 40000 | Bottom of the search (m below sea level). |
 | `grid_spacing` | None | Spacing (m) of the travel-time grids. Without it, a fiftieth of the network's width (the longer side of the box around the stations), at least 20 and at most 500: 500 from 25 km up. One station far from the others makes the network wide: give the spacing then. The tops of the layers should be multiples of it, as a top between two counts at the nearest: with one at 2250 to 2750 m the depths of events above it were wrong by 230 to 470 m, all the same way, and by at most 14 m with one at 2500 m. At 500 the origin times of the example are 0.013 s early, at 250 it is 0.005 s. The search itself is finer: `min_node_size` of the [settings](#settings). |
 | `pick_uncertainty` | 0.05 | For picks without one: their error (s), P and S alike, so give S picks their own if they are worse. A pick's own is a standard deviation: one at a confidence level is converted (0.196 s at 95 % is 0.100 s). |
-| `model_uncertainty` | (0.02, 0.05, 2.0) | Error of the travel times, added to those of the picks: a fraction of the travel time, at least and at most so many s. `(0.05, 0.1, 2.0)` for a poor model. For a network of a few km and picks good to some ms, `(0.02, 0.002, 2.0)`: on made-up events under one 2 km wide the `depth_uncertainty` was 35 m and held 92 % of the depths; with the default it was 160 m, for depths 20 m off (medians). |
+| `model_uncertainty` | (0.02, 0.05, 2.0) | Error of the travel times, added in quadrature to those of the picks: a fraction of the travel time, at least and at most so many s. `(0.05, 0.1, 2.0)` for a poor model. For a network of a few km and picks good to some ms, `(0.02, 0.002, 2.0)`. The default states too large errors there: a `depth_uncertainty` of some 160 m for depths 14 to 21 m off, in [made-up events](../case-studies/mine.qmd) under a network 2 km wide (medians, where the velocity model is right). |
 | `min_picks` | 4 | Fewest picks that locate an event. |
 | `grids` | none | [Travel-time grids](#grids) in place of a model. |
 
@@ -132,7 +131,7 @@ NonLinLoc's other parameters go in `settings` by its own names, only those you c
 
 ## Reuse travel-time grids {#grids}
 
-Grids take most of the time: compute them once and pass `grids=`. The search stays inside the volume of the grids: for a larger `margin` or `depth_max`, give the same to `travel_time_grids`. With `angles=True` they hold the take-off angles too, which `locate` then reports:
+Grids take most of the time: compute them once and pass `grids=`. By default the search ends at the depth of the grids. Sideways it goes as far as the `margin` of `locate`, so give both calls the same: the picks of stations whose grids are too small are left out, with a `PickSkippedWarning`, and if all are too small it is an error. With `angles=True` the grids hold the take-off angles too, which `locate` then reports:
 
 ```{python}
 grids = nll.travel_time_grids(ex.inventory, ex.model, angles=True)
@@ -252,6 +251,6 @@ Details: [Differences from the original](../about/nonlinloc.qmd#differences-from
 
 ## Settings {#settings}
 
-The API reference of [`nll.locate`](../reference/locate.nonlinloc.locate.qmd), [`nll.location_samples`](../reference/locate.nonlinloc.location_samples.qmd) and [`nll.travel_time_grids`](../reference/locate.nonlinloc.travel_time_grids.qmd) says what each of their settings does, with its default and unit. Give only those you change, or a copy of `nll.SETTINGS` with your changes: a wrong name is an error, and so is a setting that you change and the run doesn't use.
+Every setting with its default: `nll.SETTINGS`, explained in the reference of [`nll.locate`](../reference/locate.nonlinloc.locate.qmd), [`nll.location_samples`](../reference/locate.nonlinloc.location_samples.qmd) and [`nll.travel_time_grids`](../reference/locate.nonlinloc.travel_time_grids.qmd).
 
 ## References

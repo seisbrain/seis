@@ -86,7 +86,6 @@ ax.legend();
 ```
 
 - **Depths** are below the model's first top. A source on a layer boundary is in the layer below it. The seismograms of a moment tensor jump there, so where your sources lie on both sides give `source_depths` one at the boundary and one 1 mm above it (`1999.999, 2000.0`): a source between depths in different layers can be 28 % off (a `seis.warnings.RiskySettingWarning` says so).
-- **Distances** a tenth of the shortest S wavelength apart are enough to [interpolate](#compute-seismograms) between; give closer ones for shallow sources.
 - **Stores join** (`synthetic.concat`) only with equal leads.
 
 ## Compute seismograms
@@ -179,4 +178,4 @@ near.index[["source_depth_min", "source_depth_max", "distance_min", "distance_ma
 
 ## Settings {#settings}
 
-The API reference of [`synthetic.seismograms`](../reference/synthetic.seismograms.qmd) and [`synthetic.basis_seismograms`](../reference/synthetic.basis_seismograms.qmd) says what each of their settings does, with its default and unit. Give only those you change, or a copy of `synthetic.SETTINGS` with your changes: a wrong name is an error, and so is a setting that you change and the run doesn't use.
+Every setting with its default: `synthetic.SETTINGS`, explained in the reference of [`synthetic.seismograms`](../reference/synthetic.seismograms.qmd) and [`synthetic.basis_seismograms`](../reference/synthetic.basis_seismograms.qmd).

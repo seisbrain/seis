@@ -7,13 +7,7 @@ pip install "seis>=0.0.1"
 python -c "import seis; print(seis.__version__)"
 ```
 
-<!-- Pre-release note: remove at the v0.0.1 release. -->
-::: {.callout-note}
-Before the first release, install from GitHub: `pip install git+https://github.com/seisbrain/seis` (needs a Rust toolchain, [rustup](https://rustup.rs)).
-:::
-<!-- End of pre-release note. -->
-
-Optional parts are extras, as in `pip install "seis[obspy,io]"`:
+Optional parts are extras. The examples of the guides use three of them: `pip install "seis[obspy,io,viz]"`.
 
 | Extra | What it adds |
 |---|---|
@@ -24,6 +18,8 @@ Optional parts are extras, as in `pip install "seis[obspy,io]"`:
 
 Python 3.14 or newer. Wheels for Linux, macOS and Windows are self-contained: no compiler, no Fortran or C binaries.
 
+**With `obspy`, `io` or `seisbench` take Python 3.14:** ObsPy, h5py and SeisBench have no wheels for 3.15 yet (December 2026). For Intel Macs and Linux on ARM, ObsPy has none for 3.14 either, and pip needs a compiler to build it.
+
 ## Check it works
 
 Check your install:
@@ -32,12 +28,13 @@ Check your install:
 seis test
 ```
 
-It runs short checks of most programs in a few seconds, prints a table of the results and exits with status 1 if a check failed (`seis.test.test()` does the same in Python). A check marked FAILED names what went wrong; [Running the tests](../developers/tests.qmd) has the full test suite. `seis --help` lists the other commands, `seis <command> --help` the options of one, and `seis --version` prints the version.
+It runs short checks of most programs in a few seconds, prints a table of the results and exits with status 1 if a check failed (in Python, `seis.test.test()` gives them as a table). A check marked FAILED names what went wrong; [Running the tests](../developers/tests.qmd) has the full test suite. `seis --help` lists the other commands, `seis <command> --help` the options of one, and `seis --version` prints the version.
 
 Next: [Key concepts](basics.qmd), then the [Tutorial](workflow.qmd). seis is highly experimental: read [Validation and limits](../about/seis.qmd#validation-and-limits) before serious use.
 
 ## Troubleshooting
 
-- **pip installs seis 0.0.0** and `import seis` fails: 0.0.0 is an old placeholder; ask for `"seis>=0.0.1"`.
-- **pip starts compiling Rust**: no wheel fits your platform or Python. Use Python 3.14 on Linux, macOS or Windows, or install [rustup](https://rustup.rs) and let pip build it.
+- **pip finds no matching distribution, or installs seis 0.0.0** (an empty placeholder): your Python is older than 3.14.
+- **pip starts compiling Rust**: no wheel fits your platform or Python. Use Python 3.14, not a free-threaded one, on Linux, macOS or Windows, or install [rustup](https://rustup.rs) and let pip build it.
+- **Under a limit of the address space** (`ulimit -v`, Grid Engine's `h_vmem`): allow only a few threads with `RAYON_NUM_THREADS`, and set `MIMALLOC_ARENA_RESERVE=65536`.
 - **Latest code**: `pip install git+https://github.com/seisbrain/seis` (needs [rustup](https://rustup.rs)).

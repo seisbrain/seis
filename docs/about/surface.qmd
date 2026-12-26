@@ -122,7 +122,7 @@ The rest are mostly near the zeros of the source's radiation, where the phase of
 
 **Correlations** of noise from 2000 sources all around, with noise of 2, 5 and 10 % added, at 200 to 800 km: the root mean square of true over stated error is 0.8 to 1.0 for group and 0.9 to 1.1 for phase velocities. The ratios are up to 0.1 larger when the sources are 70 % stronger than average on one side and as much weaker on the other.
 
-They are too small when the noise comes from few places. With 3000 sources at random azimuths the ratio is 1.2 for group and 2.5 for phase velocities, with 300 it is 1.5 and 3.6. The errors are still small then (the median is 0.3 % and 0.08 % with 3000), but the correlation can't tell how large they are. If all the noise comes from one direction, 20° off the line of the stations, the velocities are 2 to 8 % too high; from exactly along the line, the phase velocities are 0.6 to 3.5 % too low.
+They are too small when the noise comes from few places. With 3000 sources at random azimuths the ratio is 1.2 for group and 2.5 for phase velocities, with 300 it is 1.5 and 3.6. The errors are still small then (the median is 0.3 % and 0.08 % with 3000), but the correlation can't tell how large they are. Fewer periods have a velocity then: 21 % with 100 sources, 49 % with 300 and 76 % with 3000, and other filters (`alpha`) don't help. Picks on the energy have one at 84 to 93 % of the periods, with an uncertainty of about 25 %. If all the noise comes from one direction, 20° off the line of the stations, the velocities are 2 to 8 % too high; from exactly along the line, the phase velocities are 0.6 to 3.5 % too low.
 
 #### The number of cycles {#number-of-cycles}
 
@@ -167,7 +167,7 @@ The aim was 1 %, and the 60 soils miss it. At 0.5, 17 of their 26 wrong velociti
 
 **Higher modes.** On 28 of 120 gathers with two modes, all from the sets for the constants, the second shows as a ridge of its own. With one or three points given on it, 6 or 7 of them gave no curve. Of the velocities of the others 4 % were more than 5 % off (`min_height=0.3`), and the median was 0.8 %. The uncertainty held the true velocity in 57 % of the cases and twice it in 84 %, so it is somewhat too small.
 
-**A cable with traffic** was made up with 500 channels 5 m apart and ten minutes of vehicles that send out two modes. In windows of 30 s, stretches of 100 channels gave the first mode with a median error of 0.2 to 0.4 %, none more than 5 %. The uncertainty, which doesn't count the windows, held 84 to 94 % and twice it 99 to 100 %. The strongest curve was the second mode on stretches of 50, 300 and 500 channels; a point of `guide` gave the first on all of them.
+**A cable with traffic** was made up with 500 channels 5 m apart and ten minutes of vehicles that send out two modes. In windows of 30 s, stretches of 100 channels gave the first mode with a median error of 0.2 to 0.4 %, none more than 5 %. The uncertainty, which doesn't count the windows, held 84 to 94 % and twice it 99 to 100 %. The strongest curve was the first mode on stretches of 100 and 200 channels, and the second on those of 50, 300 and 500; a point of `guide` gave the first on all of them. A `PoorFitWarning` came with 13 of the 14 wrong curves, but with the right ones too.
 
 Channels that have nothing in common reach a height of $0.89/\sqrt{N}$ on average. The highest of an image is more, and falls towards that as images are averaged: in tests with 25 to 300 channels the largest was $2.5/\sqrt{N}$ for one window and $1.3/\sqrt{N}$ for ten. Of noise alone nothing was picked above $1.25/\sqrt{N}$ from three windows on, nor above $2/\sqrt{N}$ from one.
 
@@ -200,7 +200,7 @@ This is the true error divided by the stated one. It would be 1 if the uncertain
 - **A wrong minimum (42 runs).** Started from the true earth, the inversion ends at a lower sum.
 - **Another model that fits about as well (4 runs).**
 
-So start from more than one model, and take a sharp boundary that you know of as a top of a layer, with a jump of the start model there. The numbers are from `scripts/surface_inversion_errors.py`. In them P velocity and density follow Brocher's relations in the earth too; where they don't, the errors are larger: a wrong rule moved Vs by one to three standard deviations in the cases tried.
+So start from more than one model, and take a sharp boundary that you know of as a top of a layer, with a jump of the start model there. Where Vs rises from 1500 to 2400 m/s at 1 km, eight smooth start models ended alike, and in 3 of 24 runs a layer beside the step was more than 5 uncertainties off, without a warning; with the jump in the start model none was more than 3 off. The numbers of the table are from `scripts/surface_inversion_errors.py`. In them P velocity and density follow Brocher's relations in the earth too; where they don't, the errors are larger: a wrong rule moved Vs by one to three standard deviations in the cases tried.
 
 ## How it was made
 

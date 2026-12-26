@@ -102,6 +102,8 @@ where $W_i = \ell_i + u_i$ is the full width of the interval; a zero width takes
 
 $\sigma_{\bar{x}}$ is the spread of the stations, not the error of the mean, and does not hold what is wrong at all of them alike: a velocity model 10 % off moves $M_w$ by 0.09. An average of one station has no spread, so no interval (NaN), where SourceSpec gives 0.
 
+[]{#t-star-at-a-bound}Fits with $t^*$ at one of its limits count, as in SourceSpec: in 1,002 earthquakes near [Trona, California](../case-studies/trona-california.qmd), 28 % of the fits have $t^*$ at the lower limit, under 1 % at some stations and 62 to 87 % at others, and without them the averages scatter more about their trend with magnitude, by 0.166 instead of 0.077 in $\log_{10} f_c$ and by 0.351 instead of 0.205 in that of the stress drop.
+
 **Local magnitude.** The Wood-Anderson response to a record of displacement, velocity or acceleration ($m$ = 0, 1, 2) is ObsPy's,
 
 $$
@@ -138,15 +140,15 @@ The Rust crate `seis-source` is written from the published method and the papers
 
 ## ML of few stations {#ml-of-few-stations}
 
-No station corrections are applied, so each station's site shifts its magnitudes, always in the same direction; with many stations these shifts average out. Leaving out noise takes stations from the weak events first, and leaves them those that read high. In the [La Habra study](../case-studies/la-habra-pipeline.qmd), 143 aftershocks in southern California, the medians of the stations' residuals run from −0.51 to +0.93, from 30 events with at least 12 stations, and the station with +0.93 is the one kept most often. With `min_snr` = 2 in place of 0:
+No station corrections are applied, so each station's site shifts its magnitudes, always in the same direction; with many stations these shifts average out. Leaving out noise takes stations from the weak events first, and leaves them those that read high. In the [La Habra study](../case-studies/la-habra-pipeline.qmd), 144 earthquakes in southern California, each station's ML differs from the median of the event's stations by −0.51 to +0.94 in the median, from 30 events with at least 12 stations, and the station with +0.94 is the one kept most often. With `min_snr` = 2 in place of 0:
 
 | Stations left | Median change of ML |
 |---|---|
-| 1 | +0.37 |
+| 1 | +0.34 |
 | 2 | +0.23 |
-| more than 8 | +0.02 |
+| more than 8 | 0.00 |
 
-Against the network's Ml, for the 52 events that have one in both cases, the median difference goes from +0.19 to +0.23 and its standard deviation from 0.20 to 0.31; the 40 events with at least five stations left have +0.19 and 0.12. Noise itself is worse: four of the six events of the network that have no ML with the limit had one 0.8 to 1.2 too high without it. Hence the advice to leave out events with fewer than three stations, and not a lower limit.
+Against the network's Ml, for the 52 events that have one in both cases, the median difference goes from +0.19 to +0.23 and its standard deviation from 0.20 to 0.30; the 40 events with at least five stations left have +0.19 and 0.11. Noise itself is worse: four of the six events of the network that have no ML with the limit had one 0.8 to 1.2 too high without it. Hence the advice to leave out events with fewer than three stations, and not a lower limit.
 
 ## ML between agencies {#ml-between-agencies}
 
@@ -171,7 +173,7 @@ Otherwise, ML differs between agencies because of:
 
 ### Comparing with SourceSpec
 
-- **Different grids.** When each program builds its own spectra from the same records, the frequency grids differ. seis starts one grid at `frequency_min` for every spectrum; SourceSpec starts each spectrum's grid at that spectrum's first frequency, which depends on the window length. The weights then differ near the band edges, and so do the fits. On the Crandall Canyon main shock (four stations, same records and settings), the median differences were 0.007 in Mw, 0.004 s in t* and 5% in fc. Stress drop (fc cubed) and energy (attenuation undone exponentially) amplify the differences in fc and t*.
+- **Different grids.** When each program builds its own spectra from the same records, the frequency grids differ. seis starts one grid at `frequency_min` for every spectrum; SourceSpec starts each spectrum's grid at that spectrum's first frequency, which depends on the window length. The weights then differ near the band edges, and so do the fits. On the Crandall Canyon main shock (three stations, same records and settings), the median differences were 0.009 in Mw, 0.008 s in t* and 10 % in fc. Stress drop (fc cubed) and energy (attenuation undone exponentially) amplify the differences in fc and t*.
 - **Current SciPy.** SourceSpec 1.8's `ssp_build_spectra` imports `scipy.integrate.cumtrapz`, which SciPy 1.14 removed. The tests supply `cumulative_trapezoid` under that name for the import only; a full SourceSpec run needs the same around its first import of `ssp_build_spectra` (for example `unittest.mock.patch.object(scipy.integrate, "cumtrapz", scipy.integrate.cumulative_trapezoid, create=True)`).
 - **Current Matplotlib.** Its `ssp_setup.configure` exits on Matplotlib 3.9 or newer. The tests build SourceSpec's configurations directly and never call it. For a full SourceSpec run with plotting off, wrap `configure` in `unittest.mock.patch.object(ssp_setup, "_check_library_versions")`.
 

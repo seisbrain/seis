@@ -2,7 +2,7 @@
 title: "Layered models (QSEIS)"
 ---
 
-`seis.synthetic.qseis` computes a [Green's-function store](greens.qmd) for a layered, attenuating half-space by the reflectivity method of QSEIS [@wang1999]. Layers may be fluid (an ocean on top), and the flat-earth transformation takes care of distant stations.
+`seis.synthetic.qseis` computes a [Green's-function store](greens.qmd) for a layered, attenuating half-space by the reflectivity method of QSEIS [@wang1999]. Layers may be fluid (an ocean on top, with the `receiver_depths` on its floor). For distant stations turn on the flat-earth transformation: `settings={"sw_flat_earth_transform": True}`.
 
 Background, validation and licence: [About QSEIS](../about/qseis.qmd).
 
@@ -33,7 +33,7 @@ store = synthetic.qseis.compute(
 store.index[["distance_min", "distance_max", "time_step", "frequency_max"]]
 ```
 
-What the traces are, which depths and distances to give, and coarser rates far away: [Layered media](greens.qmd#layered-media).
+What the traces are, which depths to give and coarser rates far away: [Layered media](greens.qmd#layered-media). How close distances and depths must be: [Compute seismograms](greens.qmd#compute-seismograms).
 
 Attenuation leaves velocities the same at every frequency. In [hspec96](hspec96.qmd#compute-a-store-for-a-layered-model) it does not, so the two differ by 3 to 7 % (37 to 92 km, 0.05 to 0.5 Hz), and with its `causal_q` off by about 0.1 %.
 
@@ -49,6 +49,6 @@ The store goes into [`synthetic.seismograms`](greens.qmd#compute-seismograms), a
 
 ## Settings {#settings}
 
-The API reference of [`synthetic.qseis.compute`](../reference/synthetic.qseis.compute.qmd) says what each of its settings does, with its default and unit. Give only those you change, or a copy of `synthetic.qseis.SETTINGS` with your changes: a wrong name is an error, and so is a setting that you change and the run doesn't use.
+Every setting with its default: `synthetic.qseis.SETTINGS`, explained in the reference of [`synthetic.qseis.compute`](../reference/synthetic.qseis.compute.qmd).
 
-`synthetic.qseis.legacy.compute` takes the same arguments and does it as the original program, where seis [departs from it](../about/qseis.qmd#method). Its `settings` have three more: `sw_algorithm` (0; how many transforms speed up the sum over wavenumbers), `wavelet_duration` (4 samples; the wavelet that limits the band in place of `frequency_max`) and `sample_rate` (10; how finely it samples the wavenumbers).
+`synthetic.qseis.legacy.compute` does it as the original program, where seis [departs from it](../about/qseis.qmd#method). It takes the length of a wavelet, the setting `wavelet_duration`, in place of `frequency_max`.

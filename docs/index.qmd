@@ -10,12 +10,7 @@ A bundled set of compiled, interoperable seismology software with a convenient p
 pip install "seis>=0.0.1"
 ```
 
-<!-- Pre-release note: remove at the v0.0.1 release. -->
-::: {.callout-note}
-Before the first release, install from GitHub: `pip install git+https://github.com/seisbrain/seis` (needs a Rust toolchain, [rustup](https://rustup.rs)).
-:::
-<!-- End of pre-release note. -->
-
+The examples of the guides use three [optional parts](user-guide/installation.qmd) as well: `pip install "seis[obspy,io,viz]"`.
 
 ## Programs
 
@@ -91,4 +86,4 @@ Before the first release, install from GitHub: `pip install git+https://github.c
 - **I want the dispersion of surface waves, in a model or on my records, or a model from measured curves:** [Surface waves](user-guide/surface.qmd).
 - **I have files from an original program:** each program page reads them (for example [From Hypoinverse files](user-guide/hypoinverse.qmd#from-hypoinverse-files)); shared formats are in [Files and formats](user-guide/io.qmd).
 
-Next: the [Tutorial](user-guide/workflow.qmd) runs these steps on your own picks. seis is experimental: see [Validation and limits](about/seis.qmd#validation-and-limits).
+Next: the [Tutorial](user-guide/workflow.qmd) goes from picks to mechanisms, on example data or your own files. seis is experimental: see [Validation and limits](about/seis.qmd#validation-and-limits).

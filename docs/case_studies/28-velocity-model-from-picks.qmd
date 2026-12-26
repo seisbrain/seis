@@ -14,7 +14,7 @@ This case study was conducted by an AI agent, and its results have not been revi
 <div class="seis-study" data-src="https://seisbrain.github.io/seis_studies/studies/28-velocity-model-from-picks/">
 <p class="seis-study-summary">How near a model of layers found from a network’s own picks is to the truth, whether the first model matters, and what it does to the locations.</p>
 <p><span class="seis-study-programs"><a href="../user-guide/hypoinverse.html">Locate · Hypoinverse</a> <a href="../user-guide/nonlinloc.html">Locate · NonLinLoc</a> <a href="../user-guide/velocity_model.html">Locate · Velocity model</a></span></p>
-<p class="seis-study-meta">A made-up network · seis 0.0.1 (74fb8ca), run 2026-12-24 · <a href="https://seisbrain.github.io/seis_studies/studies/28-velocity-model-from-picks/">View on its own</a></p>
+<p class="seis-study-meta">A made-up network · seis 0.0.1 (e56d6aa), run 2026-12-25 · <a href="https://seisbrain.github.io/seis_studies/studies/28-velocity-model-from-picks/">View on its own</a></p>
 <iframe class="seis-study-frame" src="https://seisbrain.github.io/seis_studies/studies/28-velocity-model-from-picks/" title="Synthetic: a velocity model from arrival times"></iframe>
 <p class="seis-study-fallback" hidden></p>
 </div>

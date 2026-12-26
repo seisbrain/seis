@@ -14,7 +14,7 @@ This case study was conducted by an AI agent, and its results have not been revi
 <div class="seis-study" data-src="https://seisbrain.github.io/seis_studies/studies/10-bingham-canyon-detection/">
 <p class="seis-study-summary">A detector test on edited event windows: response removal, FilterPicker P picks, Octo association and Hypoinverse locations from the records alone, scored against the reviewed UUSS catalog.</p>
 <p><span class="seis-study-programs"><a href="../user-guide/waveform.html">Process · Waveforms</a> <a href="../user-guide/inventory.html">Process · Responses</a> <a href="../user-guide/pick.html">Pick · Classic pickers</a> <a href="../user-guide/octo.html">Associate · Octo</a> <a href="../user-guide/hypoinverse.html">Locate · Hypoinverse</a></span></p>
-<p class="seis-study-meta">Bingham Canyon, Utah, USA · seis 0.0.1 (a7a8943), run 2026-12-23 · <a href="https://seisbrain.github.io/seis_studies/studies/10-bingham-canyon-detection/">View on its own</a></p>
+<p class="seis-study-meta">Bingham Canyon, Utah, USA · seis 0.0.1 (e56d6aa), run 2026-12-25 · <a href="https://seisbrain.github.io/seis_studies/studies/10-bingham-canyon-detection/">View on its own</a></p>
 <iframe class="seis-study-frame" src="https://seisbrain.github.io/seis_studies/studies/10-bingham-canyon-detection/" title="Bingham Canyon: event detection"></iframe>
 <p class="seis-study-fallback" hidden></p>
 </div>

@@ -168,7 +168,7 @@ ax = viz.response(response)
 An inventory, or a selection of it, is written with everything its file has:
 
 ```python
-inv.select(station="A*").write("part.xml.gz")
+inv.select(station="FUR").write("part.xml.gz")
 ```
 
 ## Inventories from tables and from ObsPy
@@ -186,7 +186,7 @@ seis.Inventory.from_table(table)
 | ObsPy and evalresp | seis |
 |---|---|
 | an inventory of `Network`, `Station` and `Channel` objects | tables; `inv.to_obspy()` for the objects |
-| changing an inventory, `extend`, `+=` | an inventory never changes: edit its table and make a new one, or pass a list of inventories |
+| changing an inventory, `extend`, `+=` | an inventory never changes: edit its table and make a new one, or give `remove_response` a list of them |
 | `response.get_evalresp_response_for_frequencies(f)` | `response.spectrum(f)` |
 | `select(time=)` at the end of one epoch and the start of the next gives both | gives the one that starts |
 | `remove_response` changes the trace | returns a new patch or spool |

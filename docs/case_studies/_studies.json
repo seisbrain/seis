@@ -2,7 +2,7 @@
   "schema": 1,
   "studies": [
     {
-      "description": "The 2019 Ridgecrest rupture zone, a shallow swarm north of Trona and the Garlock fault, from SCSN catalogs, picks and waveforms: location, relocation, mechanisms and magnitudes.",
+      "description": "The 2019 Ridgecrest rupture zone, a shallow cluster north of Trona and the Garlock fault, from SCSN catalogs, picks and waveforms: location, relocation, mechanisms and magnitudes.",
       "path": "studies/01-trona-california/",
       "programs": [
         "Process · Waveforms",
@@ -145,7 +145,7 @@
       "title": "Delta: an M4.2 from records to location"
     },
     {
-      "description": "Eight UUSS events of the Crandall Canyon mine collapse located from P picks alone with seis’s Hypoinverse and NonLinLoc in the Trail Mountain model, against the network catalog and the depths of Pechmann et al. (2008).",
+      "description": "Eight UUSS events of the Crandall Canyon mine collapse located from P picks, without and with S, by seis’s Hypoinverse and NonLinLoc in the Trail Mountain model, against the network catalog and the depths of Pechmann et al. (2008).",
       "path": "studies/09-crandall-canyon-location/",
       "programs": [
         "Locate · Hypoinverse",
@@ -291,8 +291,8 @@
       ],
       "recorded": "at the end of the run",
       "region": "Ridgecrest, California, USA",
-      "run_date": "2026-12-23",
-      "seis_commit": "32bcee6680254628d083cd4ec2ed1b3715aa16b4",
+      "run_date": "2026-12-26",
+      "seis_commit": "e56d6aa25de9b6725c4e35d1dd1af82d54c34d0c",
       "seis_version": "0.0.1",
       "slug": "17-ridgecrest-dvv",
       "subtitle": "Single-station noise autocorrelations at CI.CLC and CI.SRT, 26 June to 1 August 2019",
@@ -356,7 +356,7 @@
       "title": "Synthetic: location with a wrong velocity model"
     },
     {
-      "description": "Whether HypoDD and GrowClust tell two parallel faults 150 or 500 m apart, and what delays from correlation add to the picks.",
+      "description": "Whether HypoDD and GrowClust tell two parallel faults 150 or 500 m apart, and what simulated correlation delays add to the picks.",
       "path": "studies/21-two-close-faults/",
       "programs": [
         "Locate · Hypoinverse",
@@ -599,7 +599,7 @@
       "title": "Crandall Canyon: collapse or quake?"
     },
     {
-      "description": "Template matching with seis.detect at 8 stations against the published catalog of Ross and others (2019), event by event, each way with at most 1 % false events.",
+      "description": "Template matching with seis.detect at 8 stations against the published catalog of Ross and others (2019), event by event, each way with at most 1 % false events by our count.",
       "path": "studies/34-borrego-springs-detection/",
       "programs": [
         "Detect · Subspace"
@@ -614,7 +614,7 @@
       "title": "Borrego Springs: small aftershocks"
     },
     {
-      "description": "From continuous records to relocated events with seis’s defaults, and the step at which events of the operator’s catalog are missed; then a velocity model from the operator’s picks.",
+      "description": "From continuous records to relocated events, and the step at which events of the operator’s catalog are missed; then a velocity model from the operator’s picks.",
       "path": "studies/35-hengill-records-to-catalog/",
       "programs": [
         "Process · Waveforms",

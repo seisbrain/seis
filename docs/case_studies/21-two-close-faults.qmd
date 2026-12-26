@@ -12,7 +12,7 @@ This case study was conducted by an AI agent, and its results have not been revi
 
 ```{=html}
 <div class="seis-study" data-src="https://seisbrain.github.io/seis_studies/studies/21-two-close-faults/">
-<p class="seis-study-summary">Whether HypoDD and GrowClust tell two parallel faults 150 or 500 m apart, and what delays from correlation add to the picks.</p>
+<p class="seis-study-summary">Whether HypoDD and GrowClust tell two parallel faults 150 or 500 m apart, and what simulated correlation delays add to the picks.</p>
 <p><span class="seis-study-programs"><a href="../user-guide/hypoinverse.html">Locate · Hypoinverse</a> <a href="../user-guide/growclust.html">Relocate · GrowClust</a> <a href="../user-guide/hypodd.html">Relocate · HypoDD</a></span></p>
 <p class="seis-study-meta">A made-up network · seis 0.0.1 (e56d6aa), run 2026-12-25 · <a href="https://seisbrain.github.io/seis_studies/studies/21-two-close-faults/">View on its own</a></p>
 <iframe class="seis-study-frame" src="https://seisbrain.github.io/seis_studies/studies/21-two-close-faults/" title="Synthetic: two close faults, relocated"></iframe>

@@ -12,7 +12,6 @@ import numpy as np
 
 from seis.citations import cite
 from seis.core._checks import each, positive
-from seis.core._params import compiled_names
 from seis.core.earth import LayeredModel, ModelLike, model_for
 from seis.exceptions import GreensStoreError
 from seis.synthetic._engine import LEAD_PERIODS
@@ -150,7 +149,6 @@ def compute_for_pairs(
     )
 
 
-@compiled_names(max_frequency="frequency_max")
 def for_pairs(
     model: LayeredModel,
     *,

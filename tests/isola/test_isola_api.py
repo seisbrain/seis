@@ -670,7 +670,7 @@ def test_store_beyond_hspec96s_limit(monkeypatch):
     from seis.synthetic import hspec96
 
     def refuse(*args, **kwargs):
-        raise ValueError("the request needs 2e11 evaluations: lower max_frequency")
+        raise ValueError("the request needs 2e11 evaluations: lower frequency_max")
 
     stream = dataset().stream  # (made with hspec96)
     monkeypatch.setattr(hspec96.core, "_compute", refuse)
